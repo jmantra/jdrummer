@@ -1,0 +1,14 @@
+[package]
+name = "lg-synth"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Session Drummer's kits: synthesized drums, drum machine pads and sampled kits"
+
+[dependencies]
+lg-dsp = { path = "../lg-dsp" }
+lg-audio = { path = "../lg-audio" }
+lg-sounds = { path = "../lg-sounds" }
+rustysynth = "1"
+memmap2 = "0.9"
+symphonia = { version = "0.5", default-features = false, features = ["flac"] }

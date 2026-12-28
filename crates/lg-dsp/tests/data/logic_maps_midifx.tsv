@@ -1,0 +1,130 @@
+T	Arpeggiator	0	Playback	toggle	1	0	Stop/Play = Play
+T	Arpeggiator	2	Latch	toggle	1	0	off
+T	Arpeggiator	11	Grid Control	toggle	0	1	off
+T	Arpeggiator	15	Note Length	slider	90	100	90 %
+U	Arpeggiator	Velocity Range	shares float 15
+T	Arpeggiator	18	Swing	slider	50	60	50 %
+T	Arpeggiator	19	Velocity Base	slider	80	90	80
+T	Arpeggiator	37	Keyboard Split	toggle	0	1	off
+T	Arpeggiator	38	Arpeggio Range Start	slider	41	57	41
+T	Arpeggiator	40	Remote Range Start	slider	36	46	36
+T	Arpeggiator	41	Remote Range End	slider	40	56	40
+U	Arpeggiator	Note Order Variation	slider ambiguous: [7, 9]
+U	Arpeggiator	Lock As Played Order	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Octave Range	slider ambiguous: [7, 9]
+U	Arpeggiator	Grid Length	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Note Length Random	slider ambiguous: [16, 23]
+U	Arpeggiator	Velocity Random	slider ambiguous: [16, 23]
+U	Arpeggiator	Add Tie	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Add Rest	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Add Chord Step	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Patterns	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Arpeggio Range End	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Next Pattern	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Previous Pattern	slider: no unique float (non-linear/unit?): candidates [7, 9, 15, 16, 18, 19, 23, 38]
+U	Arpeggiator	Silent Capture	toggle changed 3 floats [1, 2, 3]: 0->1, 0->1, 1->3
+U	Arpeggiator	Latch Mode	pop-up (unverified): 
+U	Arpeggiator	Rate	pop-up (unverified): 
+U	Arpeggiator	Input Snap	pop-up (unverified): 
+U	Arpeggiator	Note Order	pop-up (unverified): 
+U	Arpeggiator	Octaving Mode	pop-up (unverified): 
+U	Arpeggiator	Cycle Length	pop-up (unverified): 
+U	Arpeggiator	Velocity Alteration	pop-up (unverified): 
+U	Arpeggiator	Root Note	pop-up (unverified): 
+U	Arpeggiator	Scale Type	pop-up (unverified): 
+U	Arpeggiator	MIDI Controller A	pop-up (unverified): 
+U	Arpeggiator	Controller Destination A	pop-up (unverified): 
+U	Arpeggiator	MIDI Controller B	pop-up (unverified): 
+U	Arpeggiator	Controller Destination B	pop-up (unverified): 
+U	Arpeggiator	MIDI Controller C	pop-up (unverified): 
+U	Arpeggiator	Controller Destination C	pop-up (unverified): 
+U	Arpeggiator	MIDI Controller D	pop-up (unverified): 
+U	Arpeggiator	Controller Destination D	pop-up (unverified): 
+P	Arpeggiator	145	1:0,3:1,4:1.016,5:1,6:0,7:1,8:0,9:1,10:0,12:0,13:1,14:0,16:0,20:100,21:0,22:0,23:0,25:0,27:3,28:0,29:0,30:0,31:0,32:0,33:5,34:2,39:108,44:64,45:3,48:-1,49:-1,52:-1,53:-1,56:-1,57:-1,60:0,61:0,62:0,63:0,65:1.12104e-44,67:2.60642e-43,69:6.41939e-10,70:3.82057e-37,71:1.00825e-34,80:4.39798e-29,81:12.3252,82:0.000187182,83:4.12521e-08,84:1.61374e-07,85:1.00729e-11,86:7.06468e-10,87:1.80917e-07,88:3091.51,89:11724.1,91:1.07112e-31,97:3.38074e-18,98:4.6006e-41,100:6.2612e-34,101:3.4282e-17,104:4.64502e-41,105:0,106:3.60134e-43,107:0,108:5.38099e-42,109:0,110:0,111:0,113:9.94524e-39,114:2.20405e-39,115:0,116:2.75506e-40,117:9.18355e-41,118:3.67342e-40,119:1.83671e-40,120:4.59177e-40,121:6.42848e-40,122:5.51013e-40,123:7.34684e-40,124:8.26519e-40,125:9.18355e-40,126:1.01019e-39,127:1.10203e-39,128:1.19386e-39,129:1.2857e-39,130:1.37753e-39,131:1.46937e-39,132:1.5612e-39,133:1.65304e-39,134:1.74487e-39,135:1.83671e-39,136:1.92855e-39,137:2.02038e-39,138:2.11222e-39,139:0,140:-1.3289e-13,142:-79183.2,144:0
+T	Chord Trigger	1	Range Low	slider	21	31	21
+T	Chord Trigger	3	Trigger Key	slider	57	67	57
+T	Chord Trigger	7	Learn Remote	slider	20	30	Off
+T	Chord Trigger	8	Chord Transpose	slider	0	10	0
+U	Chord Trigger	Range High	slider: no unique float (non-linear/unit?): candidates [1, 3, 7, 8]
+U	Chord Trigger	Single/Multi	toggle changed 3 floats [0, 1, 2]: 0->1, 31->36, 108->59
+U	Chord Trigger	Learn	toggle changed 3 floats [1, 2, 4]: 36->21, 59->108, 0->1
+U	Chord Trigger	Clear	toggle: no float changed (not stored / not pressable): Clear press 0
+P	Chord Trigger	32	0:0,2:108,4:0,5:0,6:0,9:0,10:1.00893e-43,11:5.60519e-45,12:0,13:9.80909e-45,14:4.2039e-45,15:1.4013e-44,16:2.8026e-45,17:7.9874e-44,18:4.2039e-45,19:0,20:5.60519e-45,21:9.80909e-45,22:8.26766e-44,23:4.2039e-45,24:0,25:4.2039e-45,26:8.40779e-45,27:1.71576e-37,29:-1.78573e-26,31:0
+T	Modifier	2	Input Through	toggle	1	0	on
+T	Modifier	3	Add	slider	0	10	0
+U	Modifier	Scale	slider: no unique float (non-linear/unit?): candidates [3]
+U	Modifier	Input Event	pop-up (unverified): 
+U	Modifier	Output Event	pop-up (unverified): 
+P	Modifier	20	0:129,1:1,4:200,7:0,8:0,9:0,10:0,11:0,12:0,13:0,14:0,15:5.04105e-07,19:0
+T	Modulator	0	LFO On/Off	toggle	1	0	on
+T	Modulator	1	ENV On/Off	toggle	0	1	off
+T	Modulator	12	ENV Delay	slider	0	4.3	0.00 ms
+T	Modulator	19	ENV Output Level	slider	0.5	0.6	50 %
+U	Modulator	LFO Symmetry	slider ambiguous: [4, 27]
+U	Modulator	LFO Rate	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	ENV to LFO Rate	slider ambiguous: [4, 6, 7, 23, 24, 27]
+U	Modulator	ENV to LFO Amp	slider ambiguous: [4, 6, 7, 23, 24, 27]
+U	Modulator	Steps per LFO Cycle	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	ENV Attack	slider ambiguous: [13, 14, 15]
+U	Modulator	ENV Hold	slider ambiguous: [13, 14, 15]
+U	Modulator	ENV Release	slider ambiguous: [13, 14, 15]
+U	Modulator	Steps per ENV pass	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	LFO Output Level	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	LFO Output Offset	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	ENV Output Offset	slider: no unique float (non-linear/unit?): candidates [4, 5, 6, 7, 12, 13, 14, 15]
+U	Modulator	LFO Trigger Phase	slider ambiguous: [4, 27]
+U	Modulator	LFO Sync	toggle changed 2 floats [2, 5]: 1->0, 0.125->4
+U	Modulator	ENV Sync	toggle changed 5 floats [12, 13, 14, 15, 26]: 4.3->0, 1700->0.75, 1700->0.75, 1700->0.75
+U	Modulator	LFO Shape	pop-up (unverified): 
+U	Modulator	LFO Trigger	pop-up (unverified): 
+U	Modulator	ENV Trigger	pop-up (unverified): 
+U	Modulator	LFO To	pop-up (unverified): 
+U	Modulator	ENV To	pop-up (unverified): 
+U	Modulator	MIDI Channel	pop-up (unverified): 
+P	Modulator	49	2:1,3:0,4:0,5:0.25,6:0,7:0,8:100,9:0,10:0,11:0,13:1000,14:1000,15:1000,16:100,17:1,18:1,20:-1,21:-1,22:0,23:0,24:0,26:0,27:0,28:0,29:0,30:0,31:0,32:0,33:0,34:0,35:0,36:0,37:0,38:0,39:0,40:0,41:0,42:0,43:0,44:-3.57217e-12,46:-4.92611e-37,47:1.03676e-20,48:0
+T	Note Repeater	0	Input Through	toggle	1	0	on
+T	Note Repeater	3	Repeats	slider	3	13	3
+T	Note Repeater	5	Velocity Ramp	slider	100	110	100 %
+U	Note Repeater	Delay	slider: no unique float (non-linear/unit?): candidates [2, 3, 4, 5, 6]
+U	Note Repeater	Transpose	slider ambiguous: [4, 6]
+U	Note Repeater	Note Range Min	slider ambiguous: [4, 6]
+U	Note Repeater	Note Range Max	slider: no unique float (non-linear/unit?): candidates [2, 3, 4, 5, 6]
+U	Note Repeater	Sync	toggle changed 2 floats [1, 2]: 1->0, 0.1875->370
+P	Note Repeater	14	1:1,2:0.125,4:0,6:0,7:127,8:0,12:-1.16524e-26,13:0
+U	Randomizer	Seed	slider: no unique float (non-linear/unit?): candidates [1, 2, 5, 6]
+U	Randomizer	Input Range Low	slider ambiguous: [1, 2, 5, 6]
+U	Randomizer	Input Range High	slider: no unique float (non-linear/unit?): candidates [1, 2, 5, 6]
+U	Randomizer	Random Amount	slider: no unique float (non-linear/unit?): candidates [1, 2, 5, 6]
+U	Randomizer	Weight	slider ambiguous: [1, 2, 5, 6]
+U	Randomizer	Output Offset	slider ambiguous: [1, 2, 5, 6]
+U	Randomizer	Probability	slider: no unique float (non-linear/unit?): candidates [1, 2, 5, 6]
+U	Randomizer	Event Type	pop-up (unverified): 
+P	Randomizer	14	0:129,1:0,2:0,3:127,4:127,5:0,6:0,7:0,8:100,9:0.0128472,13:0
+T	Transposer	0	Transpose	slider	0	10	0 semi
+T	Transposer	17	Retrigger Held Notes	toggle	0	1	off
+U	Transposer	C	toggle changed 3 floats [4, 5, 21]: 3->20, 1->0, 5.73832e-42->5.73692e-42
+U	Transposer	C#	toggle changed 2 floats [6, 21]: 1->0, 5.73692e-42->5.73411e-42
+U	Transposer	D	toggle changed 2 floats [7, 21]: 1->0, 5.73411e-42->5.72851e-42
+U	Transposer	D#	toggle changed 2 floats [8, 21]: 1->0, 5.72851e-42->5.7173e-42
+U	Transposer	E	toggle changed 2 floats [9, 21]: 1->0, 5.7173e-42->5.69488e-42
+U	Transposer	F	toggle changed 2 floats [10, 21]: 1->0, 5.69488e-42->5.65004e-42
+U	Transposer	F#	toggle changed 2 floats [11, 21]: 1->0, 5.65004e-42->5.56035e-42
+U	Transposer	G	toggle changed 2 floats [12, 21]: 1->0, 5.56035e-42->5.38099e-42
+U	Transposer	G#	toggle changed 2 floats [13, 21]: 1->0, 5.38099e-42->5.02225e-42
+U	Transposer	A	toggle changed 2 floats [14, 21]: 1->0, 5.02225e-42->4.30479e-42
+U	Transposer	A#	toggle changed 2 floats [15, 21]: 1->0, 4.30479e-42->2.86986e-42
+U	Transposer	B	toggle changed 2 floats [16, 21]: 1->0, 2.86986e-42->0
+U	Transposer	Note	pop-up (unverified): 
+U	Transposer	Scale Type	pop-up (unverified): 
+U	Transposer	Processing Order	pop-up (unverified): 
+P	Transposer	27	2:0,4:3,5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1,18:0,19:211.2,20:1.68156e-44,21:5.73832e-42,22:1.74963e-15,24:-9.86533e-17,26:0
+T	Velocity Processor	0	Note ON	toggle	1	0	on
+T	Velocity Processor	1	Note OFF	toggle	0	1	off
+T	Velocity Processor	2	Note Range Min	slider	0	10	0
+T	Velocity Processor	6	Threshold	slider	62	72	62
+T	Velocity Processor	7	Ratio	slider	1.75	3	1.750
+T	Velocity Processor	8	Auto Gain	toggle	0	1	off
+T	Velocity Processor	9	Make-Up	slider	1	11	1
+U	Velocity Processor	Note Range Max	slider: no unique float (non-linear/unit?): candidates [2, 6, 7, 9]
+U	Velocity Processor	Mode	pop-up (unverified): 
+P	Velocity Processor	23	3:127,4:0,5:0,10:52,11:0,12:127,13:1,14:32,15:0,16:50,17:20,20:-3.09305e-09,21:-8.86284e-12,22:0

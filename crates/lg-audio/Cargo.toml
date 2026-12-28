@@ -1,0 +1,10 @@
+[package]
+name = "lg-audio"
+version = "0.1.13-alpha"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Audio files for Bramble Studio's audio editors: WAV/AIFF reading and writing, waveform overviews, transients, Smart Tempo analysis, destructive file functions, region fades, time stretch and pitch shift"
+
+[dependencies]
+# AAC-LC decoding for Apple Loops in CAF files (pure Rust, MPL-2.0; already in the workspace)
+symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "isomp4", "ogg", "vorbis"] }

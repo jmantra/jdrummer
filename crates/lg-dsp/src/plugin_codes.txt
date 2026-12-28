@@ -1,0 +1,246 @@
+# Logic Pro 13's plug-ins by Audio Unit code: manufacturer (as Apple writes it), subtype (decimal), version, Logic's name.
+# From Logic's plug-in mapping (research-private/plugins/INVENTORY.txt); codes and names only.
+CLEM	1598116703	0	Auto Sampler
+CLEM	1396788529	14	Bass
+CLEM	1396788532	0	Church Organ
+CLEM	1095650636	0	Drum Kit Designer
+CLEM	1396788529	15	Drum Kits
+CLEM	1165510962	0	External Instrument
+CLEM	1165510961	0	External Instrument Legacy
+CLEM	1195460942	0	Gainer
+CLEM	1396788529	13	Guitar
+CLEM	1396788529	11	Horns
+CLEM	1396788530	0	Hybrid Basic
+CLEM	1396788531	0	Hybrid Morph
+CLEM	1598639967	0	I/O
+CLEM	1396788529	7	Piano
+CLEM	1347572308	0	Quick Sampler (Single Sample)
+CLEM	1396788529	0	Sampler (Multi-Sample)
+CLEM	1396788529	16	Sound Effects
+CLEM	1396788529	8	Strings
+CLEM	1231968114	2	Studio Horns
+CLEM	1231968114	3	Studio Strings
+CLEM	1396788529	10	Tuned Percussion
+CLEM	1231968114	1	Vintage Mellotron
+CLEM	1396788529	9	Voice
+CLEM	1396788529	12	Woodwind
+EMAG	262	0	Surround Panner
+EMAG	860115022	0	3D Object Panner
+EMAG	192	0	AVerb
+EMAG	193	0	Adaptive Limiter
+EMAG	313	0	Alchemy
+EMAG	274	0	Amp Designer
+EMAG	214	67	Analog Basic
+EMAG	214	68	Analog Mono
+EMAG	214	69	Analog Pad
+EMAG	214	70	Analog Swirl
+EMAG	214	71	Analog Sync
+EMAG	300	0	Arpeggiator
+EMAG	271	0	Auto Gain Control
+EMAG	273	7	Auto-Funk
+EMAG	162	0	AutoFilter
+EMAG	242	0	BPM Counter
+EMAG	257	0	Bass Amp
+EMAG	297	0	Bass Amp Designer
+EMAG	301	0	Beat Breaker
+EMAG	261	0	Binaural Panner
+EMAG	269	0	Binaural Post-Processing
+EMAG	163	0	Bitcrusher
+EMAG	273	8	Blue Echo
+EMAG	316	0	CPULoadGenerator
+EMAG	273	15	Candy Fuzz
+EMAG	236	0	Channel EQ
+EMAG	308	0	Chord Trigger
+EMAG	145	0	Chorus
+EMAG	287	0	ChromaVerb
+EMAG	273	26	Classic Wah
+EMAG	191	0	Clip Distortion
+EMAG	154	0	Compressor
+EMAG	241	0	Correlation Meter
+EMAG	167	0	DJ EQ
+EMAG	160	0	DeEsser
+EMAG	291	0	DeEsser 2
+EMAG	248	0	Delay Designer
+EMAG	195	0	Denoiser
+EMAG	214	72	Digital Basic
+EMAG	214	73	Digital Mono
+EMAG	214	74	Digital Stepper
+EMAG	182	0	Direction Mixer
+EMAG	294	0	Direction Mixer
+EMAG	164	0	Distortion
+EMAG	228	0	Distortion II
+EMAG	860114264	0	Dolby Atmos
+EMAG	273	16	Double Dragon
+EMAG	268	0	Down Mixer
+EMAG	273	34	Dr. Octave
+EMAG	281	0	Drum Synth
+EMAG	263	0	Ducker
+EMAG	219	0	EFM1
+EMAG	203	0	ES E
+EMAG	201	0	ES M
+EMAG	202	0	ES P
+EMAG	189	0	ES1
+EMAG	214	0	ES2
+EMAG	221	0	EVOC 20 Filterbank
+EMAG	220	0	EVOC 20 PS
+EMAG	188	0	EVOC 20 TrackOscillator
+EMAG	147	33	Echo
+EMAG	223	30	Electric Clav
+EMAG	213	20	Electric Piano
+EMAG	166	0	EnVerb
+EMAG	247	0	Enhance Timing
+EMAG	161	0	Ensemble
+EMAG	157	0	Enveloper
+EMAG	197	0	Exciter
+EMAG	156	0	Expander
+EMAG	173	0	Fat EQ
+EMAG	270	0	Feedback Detector
+EMAG	273	31	Flange Factory
+EMAG	146	0	Flanger
+EMAG	273	46	Freezer
+EMAG	273	3	Fuzz Machine
+EMAG	155	0	Fuzz-Wah
+EMAG	183	0	Gain
+EMAG	178	0	GoldVerb
+EMAG	273	35	Graphic EQ
+EMAG	273	2	Grinder
+EMAG	273	37	Grit
+EMAG	251	0	Grooveshifter
+EMAG	245	0	Guitar Amp Pro
+EMAG	273	13	Happy Face Fuzz
+EMAG	273	21	Heavenly Chorus
+EMAG	273	18	Hi-Drive
+EMAG	171	0	High Cut
+EMAG	141	0	High Pass Filter
+EMAG	143	0	High Shelving EQ
+EMAG	158	0	Klopfgeist
+EMAG	255	0	Level Meter
+EMAG	199	0	Limiter
+EMAG	243	0	Linear Phase EQ
+EMAG	315	0	Loudness Meter
+EMAG	172	0	Low Cut
+EMAG	140	0	Low Pass Filter
+EMAG	142	0	Low Shelving EQ
+EMAG	246	0	Match EQ
+EMAG	152	34	Microphaser
+EMAG	273	27	Modern Wah
+EMAG	305	0	Modifier
+EMAG	181	0	Modulation Delay
+EMAG	309	0	Modulator
+EMAG	273	14	Monster Fuzz
+EMAG	240	0	MultiMeter
+EMAG	265	0	Multichannel Gain
+EMAG	194	0	Multipressor
+EMAG	179	0	Noise Gate
+EMAG	303	0	Note Repeater
+EMAG	317	0	Object Panner
+EMAG	318	0	Object Panner Cartesian (XYZ)
+EMAG	273	12	OctaFuzz
+EMAG	144	0	Oscillator
+EMAG	165	0	Overdrive
+EMAG	139	0	Parametric EQ
+EMAG	273	0	Pedalboard
+EMAG	196	0	Phase Distortion
+EMAG	273	30	Phase Tripper
+EMAG	152	0	Phaser
+EMAG	288	0	Phat FX
+EMAG	273	23	Phaze 2
+EMAG	235	0	Pitch Correction
+EMAG	159	0	Pitch Shifter
+EMAG	151	0	PlatinumVerb
+EMAG	304	0	Randomizer
+EMAG	273	17	Rawk! Distortion
+EMAG	314	0	Remix FX
+EMAG	273	4	Retro Chorus
+EMAG	279	0	Retro Synth
+EMAG	252	0	Ringshifter
+EMAG	273	5	Robo Flanger
+EMAG	273	24	Roswell Ringer
+EMAG	273	20	Roto Phase
+EMAG	230	0	Rotor Cabinet
+EMAG	313	366	Sample Alchemy
+EMAG	259	0	Sample Delay
+EMAG	229	0	Scanner Vibrato
+EMAG	312	0	Scripted Instruments
+EMAG	302	0	Scripter
+EMAG	222	0	Sculpture
+EMAG	176	0	Silver Compressor
+EMAG	174	0	Silver EQ
+EMAG	180	0	Silver Gate
+EMAG	150	0	SilverVerb
+EMAG	311	0	Single Band EQ
+EMAG	231	0	Space Designer
+EMAG	1396790338	0	Spatial Audio Monitoring
+EMAG	168	0	Spectral Gate
+EMAG	264	0	Speech Enhancer
+EMAG	273	19	Spin Box
+EMAG	258	0	Spreader
+EMAG	273	29	Spring Box
+EMAG	273	9	Squash Compressor
+EMAG	289	0	Step FX
+EMAG	148	0	Stereo Delay
+EMAG	295	0	Stereo Pan
+EMAG	1398034510	0	Stereo Pan*
+EMAG	198	0	Stereo Spread
+EMAG	312	3	Studio Horns
+EMAG	312	4	Studio Strings
+EMAG	187	0	SubBass
+EMAG	266	0	Surround Compressor
+EMAG	147	0	Tape Delay
+EMAG	253	0	Test Oscillator
+EMAG	253	1	Test Oscillator
+EMAG	273	6	The Vibe
+EMAG	273	33	Tie Dye Delay
+EMAG	216	25	Tonewheel Organ
+EMAG	273	25	Total Tremolo
+EMAG	290	0	Transposer
+EMAG	273	22	Trem-O-Tone
+EMAG	185	0	Tremolo
+EMAG	273	28	Tru-Tape Delay
+EMAG	273	32	Tube Burner
+EMAG	239	0	Tuner
+EMAG	238	0	Ultrabeat (Drum Machine)
+EMAG	307	0	Velocity Processor
+EMAG	216	0	Vintage B3 Organ
+EMAG	223	0	Vintage Clav
+EMAG	286	0	Vintage Console EQ
+EMAG	273	1	Vintage Drive
+EMAG	213	0	Vintage Electric Piano
+EMAG	285	0	Vintage Graphic EQ
+EMAG	312	2	Vintage Mellotron
+EMAG	284	0	Vintage Tube EQ
+EMAG	249	0	Vocal Transformer
+EMAG	273	36	Wham
+appl	1634103404	0	AUAudioFilePlayer
+appl	1651532147	0	AUBandpass
+appl	1684368505	0	AUDelay
+appl	1684632436	0	AUDistortion
+appl	1684237680	0	AUDynamicsProcessor
+appl	1718185076	0	AUFilter
+appl	1735550321	0	AUGraphicEQ
+appl	1752393830	0	AUHighShelfFilter
+appl	1752195443	0	AUHipass
+appl	1819502694	0	AULowShelfFilter
+appl	1819304307	0	AULowpass
+appl	1836284270	0	AUMIDISynth
+appl	1836213622	0	AUMatrixReverb
+appl	1835232624	0	AUMultibandCompressor
+appl	1851942257	0	AUNBandEQ
+appl	1852990326	0	AUNetReceive
+appl	1853058660	0	AUNetSend
+appl	1853191280	0	AUNewPitch
+appl	1886217585	0	AUParametricEQ
+appl	1819112562	0	AUPeakLimiter
+appl	1953329268	0	AUPitch
+appl	1920361010	0	AUReverb2
+appl	1919903602	0	AURogerBeep
+appl	1918984547	0	AURoundTripAAC
+appl	1935961209	0	AUSampleDelay
+appl	1935764848	0	AUSampler
+appl	1987012979	0	AUSoundIsolation
+appl	1751474548	0	AUSpaceHeater
+appl	862217581	0	AUSpatialMixer
+appl	1684828960	0	DLSMusicDevice
+# seen in projects, not in the mapping file (Logic 13 instruments by their AuCU code)
+CLEM	1231968114	4	Studio Piano
+CLEM	1231968114	5	Studio Bass

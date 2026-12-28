@@ -1,0 +1,29 @@
+[package]
+name = "session-drummer"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Session Drummer, a drummer that follows the host, as a VST3 and CLAP plug-in and an app of its own"
+
+[lib]
+name = "session_drummer"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "session-drummer"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+lg-dsp = { path = "../lg-dsp" }
+lg-synth = { path = "../lg-synth" }
+lg-players = { path = "../lg-players" }
+session-ui = { path = "../session-ui" }
+egui = "0.37"
+nice-plug = { version = "=0.4.2", features = ["standalone"] }
+nice-plug-egui = "=0.6.0"
+x11rb = "0.13.2"
+libc = "0.2"
+
+[dev-dependencies]
+lg-host = { path = "../lg-host" }

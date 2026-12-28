@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.lg-dsp]
+opt-level = 2
+[profile.dev.package.lg-audio]
+opt-level = 2
+[profile.dev.package.lg-synth]
+opt-level = 2
+[profile.dev.package.lg-players]
+opt-level = 2
+[profile.dev.package.session-ui]
+opt-level = 2
+[profile.dev.package.session-drummer]
+opt-level = 2

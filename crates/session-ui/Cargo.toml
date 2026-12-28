@@ -1,0 +1,10 @@
+[package]
+name = "session-ui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Session Drummer's window"
+
+[dependencies]
+egui = "0.37"
+lg-players = { path = "../lg-players" }

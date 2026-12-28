@@ -1,0 +1,23 @@
+[package]
+name = "lg-host"
+version = "0.1.13-alpha"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Loads CLAP and VST3 plug-ins, for the tests that run the built Alchemist plug-in (Echoes Pro Studio's plug-in hosting; not part of Alchemist)"
+
+[[bin]]
+name = "lg-plugscan"
+path = "src/bin/lg-plugscan.rs"
+
+[dependencies]
+lg-dsp = { path = "../lg-dsp" }
+# CLAP's C API (MIT / Apache-2.0)
+clap-sys = "0.5"
+# VST 3's COM API, generated from the SDK's headers (MIT / Apache-2.0)
+vst3 = "0.3"
+# loading the plug-ins' shared libraries, and the system's lilv for LV2 when it is there (ISC)
+libloading = "0.8"
+# poll() for the plug-ins' editor file descriptors
+libc = "0.2"
+# the editors' host windows (pure-Rust X11 protocol, MIT / Apache-2.0)
+x11rb = { version = "0.13", default-features = false }
