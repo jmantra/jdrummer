@@ -478,11 +478,8 @@ void GrooveComposer::startExternalDrag()
 
     DBG("GrooveComposer: Starting external drag with file: " + lastExportedFile.getFullPathName());
 
-    juce::StringArray files;
-    files.add(lastExportedFile.getFullPathName());
-
     // Use callback to know when drag is complete
-    bool success = performExternalDragDropOfFiles(files, true, nullptr, [this]() {
+    bool success = externalFileDrag.start(*this, lastExportedFile, [this]() {
         isDraggingExternal = false;
         DBG("GrooveComposer: External drag completed");
     });

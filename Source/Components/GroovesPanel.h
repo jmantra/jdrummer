@@ -10,6 +10,7 @@
 
 #include "../JuceHeader.h"
 #include "../GrooveManager.h"
+#include "../ExternalFileDrag.h"
 #include "GrooveBrowser.h"
 #include "GrooveComposer.h"
 
@@ -66,6 +67,7 @@ private:
     // Handle external drag from groove browser
     void startGrooveDrag(int categoryIndex, int grooveIndex);
     bool isDragging = false;
+    ExternalFileDrag externalFileDrag;
     
     // Colors
     juce::Colour backgroundColour{0xFF1A1A2E};

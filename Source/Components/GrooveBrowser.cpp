@@ -444,14 +444,11 @@ void GrooveBrowser::startExternalDrag()
 
         // Also copy the file path to clipboard as a fallback
         // Users can paste in DAWs that don't support drag-and-drop well
-        juce::SystemClipboard::copyTextToClipboard(midiFile.getFullPathName());
+        externalFileDrag.copyPathToClipboard(midiFile);
         DBG("GrooveBrowser: Copied to clipboard: " + midiFile.getFullPathName());
 
         // Start external drag with the MIDI file
-        juce::StringArray files;
-        files.add(midiFile.getFullPathName());
-
-        bool success = performExternalDragDropOfFiles(files, true, nullptr, [this]() {
+        bool success = externalFileDrag.start(*this, midiFile, [this]() {
             isDragging = false;
             DBG("GrooveBrowser: External drag completed");
         });

@@ -57,6 +57,15 @@ target_sources(jdrummer
         libs/minibpm/src/MiniBpm.cpp
 )
 
+# Linux drags grooves into the host over its own X11 connection
+# (see Source/LinuxFileDragSource.h), which needs libxcb.
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+    target_sources(jdrummer PRIVATE Source/LinuxFileDragSource.cpp)
+    target_link_libraries(jdrummer PRIVATE PkgConfig::XCB)
+endif()
+
 # Include directories
 target_include_directories(jdrummer
     PRIVATE

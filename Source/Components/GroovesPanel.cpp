@@ -263,16 +263,15 @@ void GroovesPanel::startGrooveDrag(int categoryIndex, int grooveIndex)
         isDragging = true;
 
         // Copy file path to clipboard as fallback
-        juce::SystemClipboard::copyTextToClipboard(midiFile.getFullPathName());
+        externalFileDrag.copyPathToClipboard(midiFile);
         DBG("GroovesPanel: Copied to clipboard: " + midiFile.getFullPathName());
 
-        juce::StringArray files;
-        files.add(midiFile.getFullPathName());
+        const bool started = externalFileDrag.start(*this, midiFile, [this]() {
+            isDragging = false;
+        });
 
-        performExternalDragDropOfFiles(files, true,
-            nullptr, [this]() {
-                isDragging = false;
-            });
+        if (!started)
+            isDragging = false;
     }
     else
     {

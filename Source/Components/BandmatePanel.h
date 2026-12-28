@@ -18,6 +18,7 @@
 #include "../JuceHeader.h"
 #include "../AudioAnalyzer.h"
 #include "../GrooveManager.h"
+#include "../ExternalFileDrag.h"
 #include "GrooveComposer.h"
 #include "GrooveBrowser.h"
 
@@ -124,6 +125,7 @@ private:
     
     // Drag state for matches
     bool isMatchDragging = false;
+    ExternalFileDrag externalFileDrag;
     
     // Bar count selector (same as GrooveBrowser)
     juce::Label barCountLabel;

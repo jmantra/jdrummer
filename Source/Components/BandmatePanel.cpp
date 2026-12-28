@@ -1025,16 +1025,15 @@ void BandmatePanel::startMatchExternalDrag()
         isMatchDragging = true;
 
         // Copy file path to clipboard as fallback
-        juce::SystemClipboard::copyTextToClipboard(midiFile.getFullPathName());
+        externalFileDrag.copyPathToClipboard(midiFile);
         DBG("BandmatePanel: Copied to clipboard: " + midiFile.getFullPathName());
 
-        juce::StringArray files;
-        files.add(midiFile.getFullPathName());
+        const bool started = externalFileDrag.start(*this, midiFile, [this]() {
+            isMatchDragging = false;
+        });
 
-        performExternalDragDropOfFiles(files, true,
-            nullptr, [this]() {
-                isMatchDragging = false;
-            });
+        if (!started)
+            isMatchDragging = false;
     }
     else
     {
@@ -1063,16 +1062,15 @@ void BandmatePanel::startGrooveBrowserDrag(int categoryIndex, int grooveIndex)
         isMatchDragging = true;
 
         // Copy file path to clipboard as fallback
-        juce::SystemClipboard::copyTextToClipboard(midiFile.getFullPathName());
+        externalFileDrag.copyPathToClipboard(midiFile);
         DBG("BandmatePanel: Copied to clipboard: " + midiFile.getFullPathName());
 
-        juce::StringArray files;
-        files.add(midiFile.getFullPathName());
+        const bool started = externalFileDrag.start(*this, midiFile, [this]() {
+            isMatchDragging = false;
+        });
 
-        performExternalDragDropOfFiles(files, true,
-            nullptr, [this]() {
-                isMatchDragging = false;
-            });
+        if (!started)
+            isMatchDragging = false;
     }
     else
     {

@@ -448,7 +448,7 @@ JDrummer has been tested with:
 - Plugin crashes when trying to load in Qtractor
 - n-track (Linux)
 - Studio Pro 7 Beta for Linux - Plugin loads but GUI elements don't show
-- Qtractor - Plugin loads in the latest appimage version but drag and drop does not work.
+- Qtractor (Linux) - Tested with the 1.7.0 AppImage. Grooves can be dragged onto an existing MIDI track or onto empty space to create a new track.
 - FL Studio (Windows) - Able to drag to Piano Roll window but not track
 
 

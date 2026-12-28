@@ -16,6 +16,7 @@
 
 #include "../JuceHeader.h"
 #include "../GrooveManager.h"
+#include "../ExternalFileDrag.h"
 
 class GrooveBrowser : public juce::Component,
                       public juce::ListBoxModel,
@@ -127,6 +128,7 @@ private:
     
     // Flag to prevent multiple drag operations
     bool isDragging = false;
+    ExternalFileDrag externalFileDrag;
     
     int selectedCategoryIndex = -1;
     int selectedGrooveIndex = -1;

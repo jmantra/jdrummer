@@ -13,6 +13,7 @@
 
 #include "../JuceHeader.h"
 #include "../GrooveManager.h"
+#include "../ExternalFileDrag.h"
 #include "GrooveInstrumentStrip.h"
 
 class GrooveComposer : public juce::Component,
@@ -85,6 +86,7 @@ private:
     bool dragOver = false;
     bool isPlaying = false;
     bool isDraggingExternal = false;  // Prevent multiple drag starts
+    ExternalFileDrag externalFileDrag;
     juce::File lastExportedFile;       // Keep reference to prevent premature deletion
     
     // Calculate item rectangles based on current size
