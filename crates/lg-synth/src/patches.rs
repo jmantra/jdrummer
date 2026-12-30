@@ -1,4 +1,4 @@
-//! The patch record the sampled-kit loader asks about. Session Drummer only uses drum kits.
+//! The patch record the sampled-kit loader asks about. jdrummer only uses drum kits.
 
 #[derive(Clone, Debug)]
 pub struct PatchSpec {

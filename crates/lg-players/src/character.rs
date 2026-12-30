@@ -1,4 +1,4 @@
-//! The Session Drummer characters, one [`Style`] each. Display names are ours. `seed_key` keeps
+//! The jdrummer characters, one [`Style`] each. Display names are ours. `seed_key` keeps
 //! a character's groove the same if the name changes.
 
 use crate::kit::KitMap;

@@ -3,7 +3,7 @@ name = "lg-synth"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Session Drummer's kits: synthesized drums, drum machine pads and sampled kits"
+description = "jdrummer's kits: synthesized drums, drum machine pads and sampled kits"
 
 [dependencies]
 lg-dsp = { path = "../lg-dsp" }

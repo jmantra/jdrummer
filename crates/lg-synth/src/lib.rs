@@ -1,4 +1,4 @@
-//! Session Drummer's kits.
+//! jdrummer's kits.
 
 pub mod character;
 pub mod dmd;

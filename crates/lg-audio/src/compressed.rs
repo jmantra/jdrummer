@@ -1,5 +1,5 @@
-//! Compressed audio files besides CAF: MPEG-4 audio (.m4a / .mp4: AAC or Apple Lossless) and
-//! raw AAC (.aac, ADTS) and Ogg Vorbis (.ogg: Bramble Loops), decoded through Symphonia (pure Rust).
+//! Compressed audio files besides CAF: MPEG-4 audio (.m4a / .mp4: AAC or Apple Lossless),
+//! raw AAC (.aac, ADTS), Ogg Vorbis (.ogg: Bramble Loops), MP3 and FLAC, decoded through Symphonia (pure Rust).
 
 use std::io;
 use std::path::Path;
@@ -12,7 +12,7 @@ fn bad(m: &str) -> io::Error {
 
 /// Whether the extension is one decoded here.
 pub fn handles(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "m4a" | "mp4" | "aac" | "alac" | "m4b" | "ogg" | "oga"))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "m4a" | "mp4" | "aac" | "alac" | "m4b" | "ogg" | "oga" | "mp3" | "flac"))
 }
 
 /// The file's samples (its own rate and channels).

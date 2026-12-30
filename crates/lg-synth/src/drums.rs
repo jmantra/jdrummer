@@ -1011,9 +1011,7 @@ impl Voice<DrumShared> for DrumVoice {
                 if p.pan != 0.0 {
                     h.pan = p.pan / sh.width.max(0.01);
                 }
-                if p.choke != 0 {
-                    h.choke = p.choke;
-                }
+                h.choke = p.choke;
             }
             self.setup(note, h, vv, sh);
         } else {
@@ -1415,9 +1413,7 @@ impl StudioDrumKit {
         let probe = build_hit(kit, src, 0.5, [0.0; 4]);
         let Some(mut probe) = probe else { return };
         if let Some(p) = pad {
-            if p.choke != 0 {
-                probe.choke = p.choke;
-            }
+            probe.choke = p.choke;
         }
         // choke group (closed/pedal hat cuts the open hat) and at most 3 overlapping hits per note
         let mut same = 0;

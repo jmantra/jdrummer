@@ -1,0 +1,24 @@
+SoundFont drum kits shipped in the Soundfonts folder.
+
+GeneralUser GS kits
+  Brush Drums.sf2, Dance Drums.sf2, Electronic Drums.sf2, Jazz Drums.sf2,
+  Orchestral Perc.sf2, Power Drums.sf2, Room Drums.sf2, Standard 2.sf2,
+  Standard.sf2, orch.sf2
+  Copyright 1997-2015 by S. Christian Collins. These files are drum-kit
+  presets taken from GeneralUser GS 1.471.
+
+AVL Drumkits
+  AVL Black Pearl.sf2, AVL Blonde Bop HotRod.sf2, AVL Buskmans_Holiday.sf2,
+  AVL_Blonde_Bop.sf2, AVL_Red_Zeppelin.sf2
+  Licensed CC-BY-SA / CC-BY-SA 3.0.
+
+KOR TINY kits
+  analogc8kit.sf2, analogt9kit.sf2, analongt8kit.sf2, HouseKit.sf2,
+  muljord.sf2, PowerKit2.sf2, StandardKit3.sf2
+  GNU General Public License V3, with special exception. Source bank: KOR TINY 0.9.0.
+  muljord.sf2 is the MuldjordKit preset.
+
+Files with no licence string in the SoundFont header
+  NIN_Drumkit.sf2 (copyright notice: Trent Reznor)
+  SoniNeko_Drum_Soundfont.sf2
+  Travis_Barker.sf2

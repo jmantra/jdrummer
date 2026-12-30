@@ -1,11 +1,10 @@
-//! Session Drummer's groove generator.
+//! jdrummer's groove generator.
 //!
 //! The patterns are made here, from rules. The same parameters and seed give the same notes.
 
 pub mod character;
 pub mod drummer;
 pub mod kit;
-pub mod presets;
 
 #[cfg(test)]
 mod reference {

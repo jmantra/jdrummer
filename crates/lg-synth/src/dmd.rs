@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use crate::drums::{Pad, StudioDrumKit};
+use crate::dsp::{CHUNK, Room};
 use crate::quick::QuickSampler;
 use lg_dsp::{Instrument, Param, Plugin, Unit};
 
@@ -198,6 +199,8 @@ pub struct DrumMachineDesigner {
     pad_kits: [u8; 128],
     /// Each pad's input note (by the pad's own note).
     inputs: [u8; 128],
+    /// Room for the sample pads, matching the drum kit's Room knob.
+    room: Room,
 }
 
 impl DrumMachineDesigner {
@@ -212,6 +215,7 @@ impl DrumMachineDesigner {
             doc_rev: 0,
             pad_kits: [0; 128],
             inputs: std::array::from_fn(|n| n as u8),
+            room: Room::new(rate, 0.45),
         };
         d.apply();
         d
@@ -395,6 +399,7 @@ impl Plugin for DrumMachineDesigner {
         for q in self.quick.iter_mut().flatten() {
             q.reset();
         }
+        self.room.reset();
         self.apply();
     }
     fn tail(&self) -> f32 {
@@ -478,8 +483,25 @@ impl Instrument for DrumMachineDesigner {
     fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
         let _ = self.rate;
         self.drums.render(l, r);
-        for q in self.quick.iter_mut().flatten() {
-            q.render(l, r);
+        let n = l.len().min(r.len());
+        let vol = lg_dsp::db_to_gain(self.params.get(0));
+        let room = self.params.get(1);
+        let mut pos = 0;
+        while pos < n {
+            let m = (n - pos).min(CHUNK);
+            let mut sl = [0.0f32; CHUNK];
+            let mut sr = [0.0f32; CHUNK];
+            for q in self.quick.iter_mut().flatten() {
+                q.render(&mut sl[..m], &mut sr[..m]);
+            }
+            if room > 0.0 {
+                self.room.process(&mut sl[..m], &mut sr[..m], room);
+            }
+            for i in 0..m {
+                l[pos + i] += sl[i] * vol;
+                r[pos + i] += sr[i] * vol;
+            }
+            pos += m;
         }
     }
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

@@ -7,4 +7,4 @@ description = "Audio files for Bramble Studio's audio editors: WAV/AIFF reading 
 
 [dependencies]
 # AAC-LC decoding for Apple Loops in CAF files (pure Rust, MPL-2.0; already in the workspace)
-symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "isomp4", "ogg", "vorbis"] }
+symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "vorbis"] }

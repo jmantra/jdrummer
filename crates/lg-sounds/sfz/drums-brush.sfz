@@ -315,24 +315,36 @@ lokey=38 hikey=38 pitch_keycenter=38
 lovel=1 hivel=40
 lorand=0.0000 hirand=0.5000
 volume=4.13 amp_veltrack=40
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_02.flac
 lokey=38 hikey=38 pitch_keycenter=38
 lovel=1 hivel=40
 lorand=0.5000 hirand=1.0000
 volume=3.87 amp_veltrack=40
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_03.flac
 lokey=38 hikey=38 pitch_keycenter=38
 lovel=41 hivel=44
 lorand=0.0000 hirand=0.5000
 volume=4.84 amp_veltrack=40
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_04.flac
 lokey=38 hikey=38 pitch_keycenter=38
 lovel=41 hivel=44
 lorand=0.5000 hirand=1.0000
 volume=3.16 amp_veltrack=40
+loop_mode=no_loop
+group=3
+off_by=3
 // snare_brush -> d2 (38)
 <region>
 sample=samples/drums-brush/snare_brush_01.flac
@@ -506,24 +518,36 @@ lokey=39 hikey=39 pitch_keycenter=39
 lovel=1 hivel=116
 lorand=0.0000 hirand=0.5000
 volume=4.13 amp_veltrack=25
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_02.flac
 lokey=39 hikey=39 pitch_keycenter=39
 lovel=1 hivel=116
 lorand=0.5000 hirand=1.0000
 volume=3.87 amp_veltrack=25
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_03.flac
 lokey=39 hikey=39 pitch_keycenter=39
 lovel=117 hivel=127
 lorand=0.0000 hirand=0.5000
 volume=4.84 amp_veltrack=25
+loop_mode=no_loop
+group=3
+off_by=3
 <region>
 sample=samples/drums-brush/snare_sweep_04.flac
 lokey=39 hikey=39 pitch_keycenter=39
 lovel=117 hivel=127
 lorand=0.5000 hirand=1.0000
 volume=3.16 amp_veltrack=25
+loop_mode=no_loop
+group=3
+off_by=3
 // tom3_brush -> f2 (41)
 <region>
 sample=samples/drums-brush/tom3_brush_01.flac

@@ -2404,6 +2404,38 @@ fn open_sf2(path: &Path) -> std::io::Result<rustysynth::SoundFont> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))
 }
 
+/// SoundFont sample type without the ROM flag: 1 mono, 2 right, 4 left, 8 linked.
+fn sf2_sample_kind(header: &rustysynth::SampleHeader) -> i32 {
+    header.get_sample_type() & 0x7fff
+}
+
+fn sf2_slice(wave: &[i16], start: i32, end: i32) -> Vec<i16> {
+    let s = start.max(0) as usize;
+    let e = end.max(start).max(0) as usize;
+    wave.get(s..e.min(wave.len())).unwrap_or(&[]).to_vec()
+}
+
+/// Pair a left SoundFont sample with its linked right sample so both speakers play.
+fn sf2_stereo_sample(
+    wave: &[i16],
+    left: &rustysynth::SampleHeader,
+    right: &rustysynth::SampleHeader,
+    left_start: i32,
+    left_end: i32,
+) -> Arc<SampleData> {
+    let mut l = sf2_slice(wave, left_start, left_end);
+    let right_start = right.get_start() + (left_start - left.get_start());
+    let right_end = right.get_end() + (left_end - left.get_end());
+    let mut r = sf2_slice(wave, right_start, right_end);
+    let n = l.len().min(r.len());
+    l.truncate(n);
+    r.truncate(n);
+    Arc::new(SampleData {
+        rate: left.get_sample_rate().max(1) as f32,
+        ch: vec![Pcm::I16(l), Pcm::I16(r)],
+    })
+}
+
 impl Sampler {
     /// "Apple-style": converts one SoundFont preset into Sampler zones.
     pub fn from_sf2(path: &Path, bank: i32, program: i32, rate: f32) -> std::io::Result<Sampler> {
@@ -2417,10 +2449,13 @@ impl Sampler {
                 std::io::Error::new(std::io::ErrorKind::InvalidData, "SoundFont has no presets")
             })?;
         let headers = sf.get_sample_headers();
+        let wave = sf.get_wave_data();
         let pool = Arc::new(SampleData {
             rate: 44100.0,
-            ch: vec![Pcm::I16(sf.get_wave_data().to_vec())],
+            ch: vec![Pcm::I16(wave.to_vec())],
         });
+        let mut stereo_cache: std::collections::HashMap<(usize, usize, i32, i32), Arc<SampleData>> =
+            std::collections::HashMap::new();
         let mut zones = Vec::new();
         for pr in preset.get_regions() {
             let inst = &sf.get_instruments()[pr.get_instrument_id()];
@@ -2434,8 +2469,56 @@ impl Sampler {
                 if lokey > hikey || lovel > hivel {
                     continue;
                 }
-                let sh = &headers[ir.get_sample_id().min(headers.len().saturating_sub(1))];
-                let mut z = Zone::new(pool.clone());
+                let sid = ir.get_sample_id().min(headers.len().saturating_sub(1));
+                let sh = &headers[sid];
+                let kind = sf2_sample_kind(sh);
+                // The right half of a stereo pair is played by the left region's zone.
+                if kind == 2 {
+                    let link = sh.get_link() as usize;
+                    if link < headers.len() && sf2_sample_kind(&headers[link]) == 4 {
+                        continue;
+                    }
+                }
+                let stereo = if kind == 4 {
+                    let link = sh.get_link() as usize;
+                    (link < headers.len() && sf2_sample_kind(&headers[link]) == 2).then_some(link)
+                } else {
+                    None
+                };
+                let mut z = if let Some(rid) = stereo {
+                    let key = (sid, rid, ir.get_sample_start(), ir.get_sample_end());
+                    let sample = stereo_cache
+                        .entry(key)
+                        .or_insert_with(|| {
+                            sf2_stereo_sample(
+                                wave,
+                                sh,
+                                &headers[rid],
+                                ir.get_sample_start(),
+                                ir.get_sample_end(),
+                            )
+                        })
+                        .clone();
+                    let mut z = Zone::new(sample);
+                    z.start = 0;
+                    z.end = z.sample.ch[0].len();
+                    z.loop_start = ir
+                        .get_sample_start_loop()
+                        .saturating_sub(ir.get_sample_start())
+                        .max(0) as usize;
+                    z.loop_end = ir
+                        .get_sample_end_loop()
+                        .saturating_sub(ir.get_sample_start())
+                        .max(0) as usize;
+                    z
+                } else {
+                    let mut z = Zone::new(pool.clone());
+                    z.start = ir.get_sample_start().max(0) as usize;
+                    z.end = ir.get_sample_end().max(0) as usize;
+                    z.loop_start = ir.get_sample_start_loop().max(0) as usize;
+                    z.loop_end = ir.get_sample_end_loop().max(0) as usize;
+                    z
+                };
                 z.rate = sh.get_sample_rate().max(1) as f32;
                 z.lokey = lokey.clamp(0, 127) as u8;
                 z.hikey = hikey.clamp(0, 127) as u8;
@@ -2450,11 +2533,12 @@ impl Sampler {
                 z.gain = lg_dsp::db_to_gain(
                     -0.4 * (ir.get_initial_attenuation() + pr.get_initial_attenuation()),
                 );
-                z.pan = ((ir.get_pan() + pr.get_pan()) / 50.0).clamp(-1.0, 1.0);
-                z.start = ir.get_sample_start().max(0) as usize;
-                z.end = ir.get_sample_end().max(0) as usize;
-                z.loop_start = ir.get_sample_start_loop().max(0) as usize;
-                z.loop_end = ir.get_sample_end_loop().max(0) as usize;
+                // Stereo pairs already carry left and right; keep only the preset balance.
+                z.pan = if stereo.is_some() {
+                    (pr.get_pan() / 50.0).clamp(-1.0, 1.0)
+                } else {
+                    ((ir.get_pan() + pr.get_pan()) / 50.0).clamp(-1.0, 1.0)
+                };
                 z.loop_mode = match ir.get_sample_modes() {
                     rustysynth::LoopMode::Continuous => LoopMode::Continuous,
                     rustysynth::LoopMode::LoopUntilNoteOff => LoopMode::Sustain,
@@ -2470,9 +2554,9 @@ impl Sampler {
                     lg_dsp::db_to_gain(-sus_db),
                     ir.get_release_volume_envelope() * pr.get_release_volume_envelope(),
                 ];
+                // Instrument cutoff is already in Hz; the preset getter is a multiplier.
                 let fc = ir.get_initial_filter_cutoff_frequency()
-                    * pr.get_initial_filter_cutoff_frequency()
-                    / 8.176;
+                    * pr.get_initial_filter_cutoff_frequency();
                 if fc < 18000.0 {
                     z.cutoff = Some(fc);
                     z.resonance = ir.get_initial_filter_q() + pr.get_initial_filter_q();

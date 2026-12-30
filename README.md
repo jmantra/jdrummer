@@ -1,11 +1,11 @@
-# Session Drummer
+# jdrummer
 
 A drummer as a VST3 plug-in, a CLAP plug-in and an app that plays without a DAW. It follows the
 host's tempo and playhead, loops one phrase, and plays it through the same kits as Echoes Pro
 Studio's session drummer.
 
-The 33 characters, their kits and the Quiet, Main and Busy presets have original names and original
-values. The controls and the generated grooves are the same ones Studio's drummer uses.
+The 33 characters and their kits have original names and original values. The controls and the
+generated grooves are the same ones Studio's drummer uses.
 
 ## Build
 
@@ -20,11 +20,11 @@ sudo apt install libasound2-dev libjack-jackd2-dev libdbus-1-dev libx11-dev libx
 Then:
 
 ```
-tool/packaging/session-drummer.sh
+tool/packaging/jdrummer.sh
 ```
 
-It writes `dist/SessionDrummer-<system>/` and a zip of it. The `README.txt` inside says where the
-plug-ins go. To run the app from the source: `cargo run --release -p session-drummer`.
+It writes `dist/jdrummer-<system>/` and a zip of it. The `README.txt` inside says where the
+plug-ins go. To run the app from the source: `cargo run --release -p jdrummer`.
 
 A Linux package built here needs glibc 2.39 or newer. Windows and Mac are not built on this computer.
 
@@ -39,7 +39,7 @@ cargo test --workspace
 
 `LG_HOST_GUI_TEST=1` also opens the plug-in's window from a host, on Linux with an X display.
 
-`tool/packaging/session-drummer-validate.sh dist/SessionDrummer-<system>` runs clap-validator and
+`tool/packaging/jdrummer-validate.sh dist/jdrummer-<system>` runs clap-validator and
 pluginval at strictness 10.
 
 `reference/phrases.txt` is every character's default phrase, and `reference/kit-*.f32` is a few bars
@@ -49,7 +49,7 @@ of each synthesized kit. The tests match both.
 
 | Folder | |
 |---|---|
-| `crates/session-drummer` | the plug-ins, the app, MIDI export and the Linux file drag |
+| `crates/jdrummer` | the plug-ins, the app, MIDI export and the Linux file drag |
 | `crates/session-ui` | the window |
 | `crates/lg-players` | the groove generator and the characters |
 | `crates/lg-synth` | the kits |
@@ -58,7 +58,7 @@ of each synthesized kit. The tests match both.
 | `crates/lg-host` | loads plug-ins, for the tests only |
 
 These must stay as they are, or DAW projects stop loading: the plug-in ids in
-`crates/session-drummer/src/lib.rs`, the parameter ids, and the `session-drummer 1` state written by
+`crates/jdrummer/src/lib.rs`, the parameter ids, and the `jdrummer 1` state written by
 `crates/session-ui/src/session.rs`.
 
 ## Echoes Pro Studio
