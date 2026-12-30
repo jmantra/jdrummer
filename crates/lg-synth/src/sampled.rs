@@ -177,6 +177,13 @@ impl Instrument for SampledInstrument {
     }
 }
 
+impl SampledInstrument {
+    /// Main keeps the full mix. Each dry hit is also added to its jdrummer multi-out group.
+    pub fn render_fanout(&mut self, left: &mut [f32], right: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        self.inner.render_fanout(left, right, groups);
+    }
+}
+
 fn boxed(id: &str, rate: f32) -> Option<Box<dyn Instrument>> {
     SampledInstrument::load(id, rate).map(|s| Box::new(s) as Box<dyn Instrument>)
 }

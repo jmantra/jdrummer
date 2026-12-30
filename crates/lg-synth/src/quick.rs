@@ -1020,6 +1020,20 @@ impl Instrument for QuickSampler {
     }
 }
 
+impl QuickSampler {
+    /// Main keeps the full mix. Each dry hit is also added to its jdrummer multi-out group.
+    pub fn render_fanout(&mut self, l: &mut [f32], r: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        self.inner.render_fanout(l, r, groups);
+        let [ml, mr] = &self.rec.mon;
+        for (o, x) in l.iter_mut().zip(ml) {
+            *o += x;
+        }
+        for (o, x) in r.iter_mut().zip(mr) {
+            *o += x;
+        }
+    }
+}
+
 /// Writes the loop (and root key) into a WAV file's 'smpl' chunk, the audio kept as it is
 /// (Write Sample Loop to Audio File).
 pub fn write_wav_loop(path: &Path, root: u8, lp: (u32, u32)) -> std::io::Result<()> {

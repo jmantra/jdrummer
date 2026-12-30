@@ -91,13 +91,28 @@ pub fn fit_bars(notes: &[Note], signature: (u8, u8), source_bars: u32, bars: u32
     out
 }
 
+/// True when a percussion pitch is one the acoustic and synth kits can voice.
+pub fn playable_perc_pitch(pitch: u8) -> bool {
+    matches!(pitch, 39 | 54 | 56 | 60..=82)
+}
+
 /// Map a General MIDI drum note onto the kit that is playing.
 pub fn map_pitch(pitch: u8, kit: KitMap) -> u8 {
+    let pitch = playable_pitch(pitch);
     if kit == KitMap::DrumKitDesigner {
         return pitch;
     }
     let piece = gm_piece(pitch);
     kit.note(piece)
+}
+
+fn playable_pitch(pitch: u8) -> u8 {
+    let family = if pitch == 39 { Family::Percussion } else { family_of_note(pitch) };
+    if family == Family::Percussion && !playable_perc_pitch(pitch) {
+        70
+    } else {
+        pitch
+    }
 }
 
 fn gm_piece(pitch: u8) -> Piece {
@@ -266,6 +281,8 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
     let swing = params.swing.clamp(0.0, 1.0);
     let feel = params.feel.clamp(-1.0, 1.0);
     let dynamics = params.dynamics.max(0.0);
+    let fill_complexity = params.fill_complexity.clamp(0.0, 1.0);
+    let phrase_variation = params.phrase_variation.clamp(0.0, 1.0);
     let time_scale = match params.tempo {
         TempoFeel::Half => 2.0,
         TempoFeel::Double => 0.5,
@@ -325,25 +342,79 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
 
         let on_beat = n.pos % beat_t < 8;
         let vel_floor = ((1.0 - complexity) * 36.0).round() as u8;
-        if n.velocity < vel_floor {
+        let last = n.pos >= last_bar;
+        if n.velocity < vel_floor && !(last && fill_complexity >= 0.75) {
             continue;
         }
-        if !on_beat && drop.chance((1.0 - complexity) * 0.55) {
+        if !on_beat && drop.chance((1.0 - complexity) * 0.55) && !(last && fill_complexity > 0.5) {
+            continue;
+        }
+        if on_beat && complexity < 0.2 && n.pos % bar >= 8 && drop.chance((0.2 - complexity) * 1.6) {
             continue;
         }
         if n.velocity < 40 && ghost < 0.04 {
             continue;
         }
-        if n.pos >= last_bar && fills < 0.08 && drop.chance(0.75) {
+        if last && fills < 0.08 && fill_complexity < 0.75 && drop.chance(0.75) {
+            continue;
+        }
+        if last && fill_complexity < 0.5 && !on_beat && drop.chance((0.5 - fill_complexity) * 1.2) {
             continue;
         }
         survivors.push(*n);
     }
 
+    if params.percussion.on() && !survivors.iter().any(|n| groove_family(n.pitch) == Family::Percussion) {
+        survivors.extend(lg_players::drummer::groove_percussion(params, signature, length));
+        survivors.sort_by_key(|n| (n.pos, n.pitch));
+    }
+
+    if phrase_variation > 0.0 {
+        let mut vr = Rng::derive(params.seed, 0xE1E);
+        let bars = length.div_ceil(bar).max(1);
+        let mut drop_var = vec![false; survivors.len()];
+        for b in 1..bars {
+            if !vr.chance(phrase_variation * 0.6) {
+                continue;
+            }
+            let t0 = b * bar;
+            let mut idx: Vec<usize> = survivors
+                .iter()
+                .enumerate()
+                .filter(|(i, n)| !drop_var[*i] && n.pos > t0 && n.pos < t0 + bar && n.pos % beat_t >= 8)
+                .map(|(i, _)| i)
+                .collect();
+            if idx.is_empty() {
+                idx = survivors
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, n)| !drop_var[*i] && n.pos >= t0 && n.pos < t0 + bar)
+                    .map(|(i, _)| i)
+                    .collect();
+            }
+            if idx.is_empty() {
+                continue;
+            }
+            let i = idx[vr.below(idx.len() as u32) as usize];
+            if vr.chance(0.5) {
+                survivors[i].pos = (survivors[i].pos + 240).min(t0 + bar - 1).min(length.saturating_sub(1));
+            } else {
+                drop_var[i] = true;
+            }
+        }
+        let mut kept = Vec::with_capacity(survivors.len());
+        for (i, n) in survivors.into_iter().enumerate() {
+            if !drop_var[i] {
+                kept.push(n);
+            }
+        }
+        survivors = kept;
+    }
+
     let mut keep_level = vec![true; survivors.len()];
     for group in 0..5u8 {
         let idxs: Vec<usize> = survivors.iter().enumerate().filter(|(_, n)| group_of(n.pitch) == group).map(|(i, _)| i).collect();
-        let spec: Vec<(f32, bool)> = idxs.iter().map(|&i| (survivors[i].velocity as f32, survivors[i].pos % beat_t >= 8)).collect();
+        let spec: Vec<(f32, bool, u32)> = idxs.iter().map(|&i| (survivors[i].velocity as f32, survivors[i].pos % beat_t >= 8, survivors[i].pos)).collect();
         let mask = kit_level_keep_mask(level_of(group), &spec);
         for (k, &i) in idxs.iter().enumerate() {
             keep_level[i] = mask[k];
@@ -436,6 +507,7 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
         }
         if n.pos >= last_bar {
             vel *= 0.4 + 0.6 * fills;
+            vel *= 0.7 + 0.6 * fill_complexity;
         }
         let mean = 80.0;
         vel = mean + (vel - mean) * dynamics + hr.normal() * vsd;
@@ -640,6 +712,218 @@ mod tests {
             assert!(medium_n < high_n, "{group} Medium {medium_n} < High {high_n} in {}", groove.id);
             assert!(mean(&low_notes, pred) < mean(&medium_notes, pred), "{group} Low quieter than Medium");
             assert!(mean(&medium_notes, pred) < mean(&high_notes, pred), "{group} Medium quieter than High");
+        }
+    }
+
+    fn shaped_groove(groove: &Groove, params: &lg_players::drummer::DrummerParams) -> Vec<Note> {
+        let length = groove.bars * lg_players::bar_ticks(groove.signature);
+        shape(&groove.notes, params, groove.signature, length, KitMap::DrumKitDesigner)
+    }
+
+    fn is_perc_pitch(pitch: u8) -> bool {
+        groove_family(pitch) == Family::Percussion
+    }
+
+    fn high_perc() -> lg_players::drummer::DrummerParams {
+        use lg_players::drummer::{DrummerParams, KitSection};
+        DrummerParams { percussion: KitSection::AUTO, phrase_variation: 0.0, humanize: 0.0, ..DrummerParams::default() }
+    }
+
+    #[test]
+    fn unplayable_percussion_maps_to_shaker() {
+        assert_eq!(map_pitch(28, KitMap::DrumKitDesigner), 70);
+        assert_eq!(map_pitch(110, KitMap::DrumKitDesigner), 70);
+        assert_eq!(map_pitch(82, KitMap::DrumKitDesigner), 82);
+        assert_eq!(map_pitch(39, KitMap::DrumKitDesigner), 39);
+        assert_eq!(map_pitch(70, KitMap::DrumKitDesigner), 70);
+        assert!(playable_perc_pitch(map_pitch(110, KitMap::DrumMachineDesigner)));
+    }
+
+    #[test]
+    fn catalog_percussion_slider_plays_every_groove() {
+        use lg_players::drummer::{KitLevel, KitSection};
+
+        let mut base = high_perc();
+        base.complexity = 1.0;
+        for file in catalog() {
+            let groove = find(file.id).unwrap_or_else(|| panic!("unreadable {}", file.id));
+            let with = |level: KitLevel| {
+                let mut p = base.clone();
+                p.percussion = KitSection { level, variation: 0 };
+                shaped_groove(&groove, &p)
+            };
+            let high = with(KitLevel::High);
+            let medium = with(KitLevel::Medium);
+            let low = with(KitLevel::Low);
+            let off = with(KitLevel::Off);
+            let count = |notes: &[Note]| notes.iter().filter(|n| is_perc_pitch(n.pitch)).count();
+            let mean = |notes: &[Note]| {
+                let hits: Vec<_> = notes.iter().filter(|n| is_perc_pitch(n.pitch)).collect();
+                hits.iter().map(|n| n.velocity as u32).sum::<u32>() as f32 / hits.len().max(1) as f32
+            };
+            assert_eq!(count(&off), 0, "{} Percussion Off", groove.id);
+            let high_n = count(&high);
+            let medium_n = count(&medium);
+            let low_n = count(&low);
+            assert!(high_n > 0, "{} Percussion High has hits", groove.id);
+            assert!(low_n > 0, "{} Percussion Low still plays", groove.id);
+            assert!(
+                low_n < medium_n || mean(&low) < mean(&medium) - 1.0,
+                "{} Low {low_n}/{:.1} vs Medium {medium_n}/{:.1}",
+                groove.id,
+                mean(&low),
+                mean(&medium)
+            );
+            assert!(
+                medium_n < high_n || mean(&medium) < mean(&high) - 1.0,
+                "{} Medium {medium_n}/{:.1} vs High {high_n}/{:.1}",
+                groove.id,
+                mean(&medium),
+                mean(&high)
+            );
+            assert!(
+                high.iter().filter(|n| is_perc_pitch(n.pitch)).all(|n| playable_perc_pitch(n.pitch)),
+                "{} unplayable percussion pitch",
+                groove.id
+            );
+            let mid = groove.bars * lg_players::bar_ticks(groove.signature) / 2;
+            let high_first = high.iter().any(|n| is_perc_pitch(n.pitch) && n.pos < mid);
+            let high_second = high.iter().any(|n| is_perc_pitch(n.pitch) && n.pos >= mid);
+            if low_n >= 2 && high_first && high_second {
+                assert!(low.iter().any(|n| is_perc_pitch(n.pitch) && n.pos < mid), "{} Low percussion first half", groove.id);
+                assert!(low.iter().any(|n| is_perc_pitch(n.pitch) && n.pos >= mid), "{} Low percussion second half", groove.id);
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_kit_sliders_mute_and_thin() {
+        use lg_players::drummer::{KitLevel, KitSection};
+
+        let base = lg_players::drummer::DrummerParams { percussion: KitSection::AUTO, complexity: 1.0, phrase_variation: 0.0, humanize: 0.0, ..lg_players::drummer::DrummerParams::default() };
+        let groups: [(&str, &dyn Fn(u8) -> bool, &dyn Fn(u8) -> bool); 5] = [
+            ("kick", &|p| matches!(groove_family(p), Family::Kick | Family::Snare), &|p| matches!(groove_family(p), Family::Kick | Family::Snare)),
+            ("cymbals", &|p| matches!(groove_family(p), Family::HiHat | Family::Cymbal), &|p| groove_family(p) == Family::HiHat || matches!(p, 51 | 53 | 59)),
+            ("percussion", &|p| groove_family(p) == Family::Percussion, &|p| groove_family(p) == Family::Percussion),
+            ("toms", &|p| groove_family(p) == Family::Tom, &|p| groove_family(p) == Family::Tom),
+            ("crashes", &|p| crash_pitch(p), &|p| crash_pitch(p)),
+        ];
+        for file in catalog() {
+            let groove = find(file.id).unwrap_or_else(|| panic!("unreadable {}", file.id));
+            for (group, mute_pred, thin_pred) in groups {
+                let source_n = groove.notes.iter().filter(|n| thin_pred(n.pitch)).count();
+                let with = |level: KitLevel| {
+                    let mut p = base.clone();
+                    match group {
+                        "kick" => p.kick_snare.level = level,
+                        "cymbals" => p.cymbals.level = level,
+                        "percussion" => p.percussion.level = level,
+                        "toms" => p.toms_level = level,
+                        _ => p.crashes_level = level,
+                    }
+                    shaped_groove(&groove, &p)
+                };
+                let high = with(KitLevel::High);
+                let off = with(KitLevel::Off);
+                let high_n = high.iter().filter(|n| thin_pred(n.pitch)).count();
+                assert_eq!(off.iter().filter(|n| mute_pred(n.pitch)).count(), 0, "{} {group} Off", groove.id);
+                if group == "toms" {
+                    continue;
+                }
+                if group == "percussion" {
+                    assert!(high_n > 0, "{} percussion High", groove.id);
+                } else if groove.notes.iter().any(|n| mute_pred(n.pitch)) {
+                    assert!(high.iter().any(|n| mute_pred(n.pitch)), "{} {group} High keeps hits", groove.id);
+                }
+                if source_n >= 3 || (group == "percussion" && high_n >= 3) {
+                    let medium_n = with(KitLevel::Medium).iter().filter(|n| thin_pred(n.pitch)).count();
+                    let low_n = with(KitLevel::Low).iter().filter(|n| thin_pred(n.pitch)).count();
+                    assert!(low_n > 0, "{} {group} Low still plays", groove.id);
+                    assert!(low_n <= medium_n, "{} {group} Low {low_n} <= Medium {medium_n}", groove.id);
+                    assert!(medium_n <= high_n, "{} {group} Medium {medium_n} <= High {high_n}", groove.id);
+                    assert!(low_n < high_n, "{} {group} Low {low_n} < High {high_n}", groove.id);
+                }
+            }
+        }
+    }
+
+    fn notes_differ(a: &[Note], b: &[Note]) -> bool {
+        a.len() != b.len()
+            || a.iter().zip(b.iter()).any(|(x, y)| x.pos != y.pos || x.pitch != y.pitch || x.velocity != y.velocity)
+    }
+
+    #[test]
+    fn catalog_knobs_and_details_sliders_change_every_groove() {
+        use lg_players::drummer::{DrummerParams, KitSection, SwingType};
+
+        for file in catalog() {
+            let groove = find(file.id).unwrap_or_else(|| panic!("unreadable {}", file.id));
+            let bar = lg_players::bar_ticks(groove.signature);
+            let length = groove.bars * bar;
+            let last_bar = length.saturating_sub(bar);
+            let base = DrummerParams {
+                percussion: KitSection::AUTO,
+                swing_type: SwingType::Sixteenths,
+                phrase_variation: 0.0,
+                ..DrummerParams::default()
+            };
+            let shaped = |p: &DrummerParams| shaped_groove(&groove, p);
+
+            let simple = shaped(&DrummerParams { complexity: 0.05, ..base.clone() });
+            let busy = shaped(&DrummerParams { complexity: 0.95, ..base.clone() });
+            assert!(notes_differ(&simple, &busy), "{} Complexity", groove.id);
+
+            let soft = shaped(&DrummerParams { intensity: 0.15, ..base.clone() });
+            let loud = shaped(&DrummerParams { intensity: 0.95, ..base.clone() });
+            assert!(notes_differ(&soft, &loud), "{} Intensity", groove.id);
+
+            let compressed = shaped(&DrummerParams { dynamics: 0.4, ..base.clone() });
+            let expanded = shaped(&DrummerParams { dynamics: 1.8, ..base.clone() });
+            assert!(notes_differ(&compressed, &expanded), "{} Dynamics", groove.id);
+
+            let pull = shaped(&DrummerParams { feel: -1.0, humanize: 0.0, ..base.clone() });
+            let push = shaped(&DrummerParams { feel: 1.0, humanize: 0.0, ..base.clone() });
+            assert!(notes_differ(&pull, &push), "{} Feel", groove.id);
+
+            let tight = shaped(&DrummerParams { humanize: 0.0, ..base.clone() });
+            let loose = shaped(&DrummerParams { humanize: 1.0, ..base.clone() });
+            assert!(notes_differ(&tight, &loose), "{} Humanize", groove.id);
+
+            if groove.notes.iter().any(|n| n.pos >= last_bar) {
+                let few = shaped(&DrummerParams { fills: 0.0, ..base.clone() });
+                let many = shaped(&DrummerParams { fills: 1.0, ..base.clone() });
+                assert!(notes_differ(&few, &many), "{} Fills", groove.id);
+
+                let plain = shaped(&DrummerParams { fill_complexity: 0.0, ..base.clone() });
+                let rich = shaped(&DrummerParams { fill_complexity: 1.0, ..base.clone() });
+                assert!(notes_differ(&plain, &rich), "{} Fill Complexity", groove.id);
+            }
+
+            let straight = shaped(&DrummerParams { swing: 0.0, humanize: 0.0, ..base.clone() });
+            let swung = straight.iter().any(|n| {
+                let in_beat = (n.pos % bar) % lg_players::beats_of(groove.signature).1.max(1);
+                (in_beat / 240) % 2 == 1 && in_beat % 240 < 12
+            });
+            if swung {
+                let shuffle = shaped(&DrummerParams { swing: 1.0, humanize: 0.0, ..base.clone() });
+                assert!(notes_differ(&straight, &shuffle), "{} Swing", groove.id);
+            }
+
+            if groove.notes.iter().any(|n| n.velocity < 40) {
+                let mute = shaped(&DrummerParams { complexity: 1.0, ghost_notes: 0.0, ..base.clone() });
+                let keep = shaped(&DrummerParams { complexity: 1.0, ghost_notes: 0.4, ..base.clone() });
+                assert!(notes_differ(&mute, &keep), "{} Ghost", groove.id);
+            }
+
+            if groove.notes.iter().any(|n| groove_family(n.pitch) == Family::HiHat) {
+                let closed = shaped(&DrummerParams { hihat: 0.0, ..base.clone() });
+                let open = shaped(&DrummerParams { hihat: 1.0, ..base.clone() });
+                assert!(notes_differ(&closed, &open), "{} Hi-Hat", groove.id);
+            }
+
+            let steady = shaped(&DrummerParams { phrase_variation: 0.0, humanize: 0.0, ..base.clone() });
+            let varied = shaped(&DrummerParams { phrase_variation: 1.0, humanize: 0.0, ..base.clone() });
+            assert!(notes_differ(&steady, &varied), "{} Phrase Variation", groove.id);
         }
     }
 }

@@ -11,6 +11,7 @@
 //! the Drum Kit Designer hi-hat articulations (33/34 semi-open, others closed/edge).
 
 use crate::dsp::{self, CHUNK, Fade, Mode, Rng, Room, Svf, SvfMode};
+use crate::multiout::{add_group, output_group_for_note};
 use crate::poly::{Channel, Ctl, Params, Poly, Voice};
 use crate::drums_dkd as dkd;
 use lg_dsp::{Instrument, Param, Plugin, Transport, Unit};
@@ -1620,6 +1621,82 @@ impl Instrument for StudioDrumKit {
                 a.iter_mut().take(n).for_each(|x| *x *= gl * vol);
                 b.iter_mut().take(n).for_each(|x| *x *= gr * vol);
             }
+        }
+        self.blk_pos += n;
+    }
+}
+
+impl StudioDrumKit {
+    /// Main keeps the full mix. Each dry hit is also added to its jdrummer multi-out group.
+    pub fn render_fanout(&mut self, left: &mut [f32], right: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        let n = left.len().min(right.len());
+        let mut sl = [0.0f32; CHUNK];
+        let mut sr = [0.0f32; CHUNK];
+        let (gl, gr) = self.ch.out_gains();
+        let vol = lg_dsp::db_to_gain(self.p(1));
+        let room = self.p(18);
+        let mut pos = 0;
+        while pos < n {
+            let m = (n - pos).min(CHUNK);
+            sl[..m].fill(0.0);
+            sr[..m].fill(0.0);
+            let (sh, ctl) = (&self.sh, &self.ch.ctl);
+            self.poly.render_each(m, sh, ctl, |v, vl, vr| {
+                for i in 0..m {
+                    sl[i] += vl[i];
+                    sr[i] += vr[i];
+                }
+                add_group(groups, output_group_for_note(v.note), pos, vl, vr, gl * vol, gr * vol);
+            });
+            let mut sa = [0.0f32; CHUNK];
+            let mut sb = [0.0f32; CHUNK];
+            let mut any_b = false;
+            for v in self.poly.voices.iter_mut().filter(|v| v.send_ok) {
+                v.send_ok = false;
+                match v.room_to {
+                    1 => (0..m).for_each(|i| sa[i] += v.send[i]),
+                    2 => {
+                        any_b = true;
+                        (0..m).for_each(|i| sb[i] += v.send[i]);
+                    }
+                    _ => {}
+                }
+            }
+            if room > 0.0 {
+                let (mut wl, mut wr) = (sa, sa);
+                self.room.process(&mut wl[..m], &mut wr[..m], room);
+                for i in 0..m {
+                    sl[i] += wl[i] - sa[i];
+                    sr[i] += wr[i] - sa[i];
+                }
+                if any_b || self.room_b_ringing {
+                    let (mut bl, mut br) = (sb, sb);
+                    self.room_b.process(&mut bl[..m], &mut br[..m], room);
+                    for i in 0..m {
+                        sl[i] += bl[i] - sb[i];
+                        sr[i] += br[i] - sb[i];
+                    }
+                    self.room_b_ringing = any_b || self.room_b_ringing && self.clock - self.room_b_last < 6.0;
+                    if any_b {
+                        self.room_b_last = self.clock;
+                    }
+                }
+            }
+            if self.circles.held(0) || self.circles.held(1) {
+                let bpm = if self.tr.bpm > 0.0 { self.tr.bpm } else { 120.0 };
+                let (tr, k, bar_beats, blk, free0, playing) = (self.tr.beats, bpm / 60.0 / self.rate as f64, self.bar_beats, self.blk_pos + pos, self.free_beats, self.tr.playing);
+                let at = move |i: usize| if playing { (tr + (blk + i) as f64 * k) / bar_beats } else { (free0 + i as f64 * k) / bar_beats };
+                self.circles.render(&mut sl[..m], &mut sr[..m], self.mute_held, at);
+            }
+            self.clock += m as f64 / self.rate as f64;
+            if !self.tr.playing {
+                self.free_beats += m as f64 * (if self.tr.bpm > 0.0 { self.tr.bpm } else { 120.0 }) / 60.0 / self.rate as f64;
+            }
+            for i in 0..m {
+                left[pos + i] += sl[i] * gl * vol;
+                right[pos + i] += sr[i] * gr * vol;
+            }
+            pos += m;
         }
         self.blk_pos += n;
     }

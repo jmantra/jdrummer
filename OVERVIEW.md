@@ -9,7 +9,8 @@ flowchart LR
   notes --> engine[Engine]
   midiIn[HostMidi] --> engine
   engine --> kit[KitEngine]
-  kit --> audio[StereoOut]
+  kit --> audio[MainStereo]
+  kit --> outs[SixteenPadBuses]
   notes --> drag[MidiDrag]
 ```
 
@@ -19,7 +20,7 @@ The plugin has two threads that share one `Session`.
 
 The window thread edits the session: drummer, kit, groove, XY pad, knobs, Details, Manual grid, bars, Preview. Each edit rebuilds the notes and writes the session back under a mutex.
 
-The audio thread copies those notes when `generation` changes, opens the kit named by `kit_key()`, and renders stereo. Incoming MIDI always plays the kit. Preview is what loops the phrase. Host transport does not play the phrase, so a DAW MIDI region can play the kit and stop when the region ends.
+The audio thread copies those notes when `generation` changes, opens the kit named by `kit_key()`, and renders Main stereo plus 16 dry pad buses. Incoming MIDI always plays the kit. Preview is what loops the phrase. Host transport does not play the phrase, so a DAW MIDI region can play the kit and stop when the region ends. Main always carries the full mix. Each extra bus carries one drum group, using the same GM note map as main-branch jdrummer.
 
 A phrase comes from one of two sources:
 
@@ -52,7 +53,9 @@ This is the plugin itself: name, audio layout, process loop, and the VST3/CLAP e
 pub mod app;
 pub mod drag;
 pub mod engine;
+pub mod matcher;
 pub mod midi;
+pub mod pads;
 mod shared;
 mod window;
 ```
@@ -78,7 +81,7 @@ impl Plugin for Jdrummer {
     fn reset(&mut self) { self.engine.reset(); }
 ```
 
-Lines 31–57 set the plugin identity, stereo output, MIDI input, and sample-accurate automation. `params` returns `Shared`. `editor` opens the window. `activate` starts the engine at the host rate. `reset` clears pending notes and the preview clock.
+Lines 52–85 set the plugin identity, Main stereo plus 16 named stereo aux outputs, MIDI input, and sample-accurate automation. The aux names are Kick, Snare, HiHat Closed, HiHat Open, Tom Low, Tom Mid, Tom High, Crash, Ride, Rim, Clap, Tambourine, Cowbell, Perc 1, Perc 2, and Perc 3. `params` returns `Shared`. `editor` opens the window. `activate` starts the engine at the host rate. `reset` clears pending notes and the preview clock.
 
 ```58:88:crates/jdrummer/src/lib.rs
     fn process(...) {
@@ -90,10 +93,11 @@ Lines 31–57 set the plugin identity, stereo output, MIDI input, and sample-acc
             ...
             self.engine.event(e, tick);
             ...
-            self.engine.render(&mut l[at..to], &mut r[at..to], host_tick, playing, preview, bpm);
+            self.engine.render_multi(&mut l[at..to], &mut r[at..to], host_tick, playing, preview, bpm);
+            copy_groups(aux, self.engine.groups(), at, to);
 ```
 
-Lines 58–88 are the audio callback. Tempo comes from the host. `playing` is forced false, so the host transport does not loop the phrase. The buffer is split at each MIDI event. Each event is converted to a phrase tick using `length_ticks()`, so 3/4 and 6/8 grooves wrap at the right place. Then the engine renders that slice.
+The audio callback takes tempo from the host. `playing` is forced false, so the host transport does not loop the phrase. The buffer is split at each MIDI event. Each event is converted to a phrase tick using `length_ticks()`, so 3/4 and 6/8 grooves wrap at the right place. Then the engine renders that slice to Main and fills the 16 group buffers. `copy_groups` writes those groups into any aux outputs the host provided. Missing aux buffers are skipped, so a stereo-only host still hears Main.
 
 ```91:105:crates/jdrummer/src/lib.rs
 impl ClapPlugin for Jdrummer { ... }
@@ -336,17 +340,12 @@ Lines 114–136 copy the session if the lock is free. A new generation copies no
 Lines 145–159 play host MIDI on the kit.
 
 ```171:210:crates/jdrummer/src/engine.rs
-    pub fn render(...) {
-        self.pull();
-        ...
-        let active = playing || preview;
-        let len = self.phrase_len.max(1) as f64;
-        if active {
-            let mut t0 = if playing { tick } else { self.preview_tick };
-            t0 = t0.rem_euclid(len);
+    pub fn render_multi(...) {
+        self.render_inner(..., true);
+    }
 ```
 
-Lines 171–210 render one slice. Preview advances its own clock. When neither host phrase playback nor Preview is active, sounding notes are released. Then due note-offs fire and the kit renders.
+`render` keeps the old Main-only path for tests. `render_multi` is what the plugin calls. It renders Main as before, and also asks the kit to fan each dry hit out to its jdrummer group. Matcher clip audio and the Main peak limiter stay on Main. Preview advances its own clock. When neither host phrase playback nor Preview is active, sounding notes are released. Then due note-offs fire and the kit renders.
 
 ```212:253:crates/jdrummer/src/engine.rs
     fn trigger(&mut self, t0: f64, t1: f64, len: f64) {
@@ -801,7 +800,7 @@ pub fn shape(...) {
             pitch: map_pitch(pitch, kit),
 ```
 
-Lines 251–411 start from the MIDI notes and apply the current controls: kit-piece mutes, complexity thinning, ghost and hi-hat levels, fills on the last bar, snare/tom/cymbal/percussion choices, intensity, dynamics, half/double time, swing, feel, humanize, then kit mapping.
+Lines 251–411 start from the MIDI notes and apply the current controls: kit-piece mutes, complexity thinning, ghost and hi-hat levels, fills and Fill Complexity on the last bar, Phrase Variation on later bars, snare/tom/cymbal/percussion choices, intensity, dynamics, half/double time, swing, feel, humanize, then kit mapping. If Percussion is on and no percussion notes remain, a generated percussion part is added. Unplayable percussion pitches such as 28 and 110 map to Shaker.
 
 Lines 413–465 decode VLQ values and test that all 1,005 grooves load, including 4/4, 3/4, and 6/8.
 
@@ -1060,12 +1059,17 @@ Lines 69–124 are the shared parameter and note interface. jdrummer uses note-o
 
 pub mod dmd;
 pub mod drums;
+pub mod multiout;
 pub mod drums_dkd;
 pub mod sampled;
 pub mod sampler;
 ```
 
-The plugin opens `drums`, `dmd`, and `sampled`. Sampled kits call `sampler`.
+The plugin opens `drums`, `dmd`, and `sampled`. Sampled kits call `sampler`. `multiout` holds the jdrummer bus names and the GM note-to-group map.
+
+### `crates/lg-synth/src/multiout.rs`
+
+`OUTPUT_NAMES` lists the 16 extra stereo buses. `output_group_for_note` maps MIDI notes the same way as main-branch jdrummer: kick 35/36, snare 38/40, closed hat 42/44, open hat 46, and so on, with every unlisted note on Perc 3.
 
 ### `crates/lg-synth/src/drums.rs`
 
@@ -1116,7 +1120,7 @@ The kit owns 48 voices, a room, and Drum Kit Designer extras.
     fn render(...)
 ```
 
-A note-on builds a hit and starts a voice. Render mixes voices, room, and kit voicing into stereo.
+A note-on builds a hit and starts a voice. Render mixes voices, room, and kit voicing into stereo. `render_fanout` keeps that Main mix and also writes each dry voice to the jdrummer group for its note. Room and brush circles stay on Main.
 
 ### `crates/lg-synth/src/drums_dkd.rs`
 
@@ -1167,7 +1171,7 @@ The engine calls `with_style` for `dmd:N`. The machine owns a `StudioDrumKit` an
 
 `apply` copies pad settings onto the drum kit. Notes outside the 48 pads use the style’s General MIDI layout.
 
-The remaining lines implement note-on, mute/solo, and render through that drum kit.
+The remaining lines implement note-on, mute/solo, and render through that drum kit. `render_fanout` sends each pad, including a user sample on that pad, to the jdrummer group for the note the pad plays.
 
 ### `crates/lg-synth/src/sampled.rs` and Sampler path
 
@@ -1205,7 +1209,8 @@ The Sampler path those kits call:
 
 - `sampler::parse_sfz` at line 2115 reads zones and sample paths.
 - `Sampler::note_on` at line 1457 starts voices for matching zones.
-- `Sampler::render` at line 1657 mixes those voices to stereo.
+- `Sampler::render` mixes those voices to stereo.
+- `Sampler::render_fanout` keeps that Main mix and also writes each dry voice to the jdrummer group for its note.
 
 `poly.rs`, `dsp.rs`, `quick.rs`, and `wav.rs` are the voice, filter, one-shot, and WAV helpers under that path.
 
@@ -1293,7 +1298,7 @@ On a drummer phrase, Fills decides how often a fill bar happens and how long the
 - The bar after a fill gets a crash on the downbeat.
 - Fill Complexity, on Details, mixes with pad complexity: `complexity + (fill_complexity − 0.5) × 1.2`. Higher values make busier fills.
 
-On a groove, Fills does not write a new fill. Notes in the last bar are scaled by `0.4 + 0.6 × fills`. Below `0.08`, many of those last-bar notes are dropped.
+On a groove, Fills does not write a new fill. Notes in the last bar are scaled by `0.4 + 0.6 × fills`. Below `0.08`, many of those last-bar notes are dropped. Fill Complexity then thins or keeps that last bar and scales its velocity around the default `0.5`.
 
 ### Swing
 
@@ -1337,7 +1342,7 @@ Off mutes that group. Low keeps about a quarter of the hits, Medium about half, 
 
 On a drummer phrase, Kick & Snare Off removes kick, snare, ghosts, fills, and brush strokes. Hi-Hat / Cymbal Off removes hats, ride, and crashes. Percussion is Off by default except on percussion characters.
 
-On a groove, those sliders act by General MIDI family. Hand clap (MIDI 39) follows Percussion. Percussion no longer mutes toms.
+On a groove, those sliders act by General MIDI family. Hand clap (MIDI 39) follows Percussion. Percussion no longer mutes toms. If the MIDI has no surviving percussion, Low, Medium, and High generate a percussion part and then thin it. Pitches the kits cannot voice, including 28 and 110, play as Shaker.
 
 Details adds Toms and Crashes sliders with the same four points. Off removes tom hits, or crash, china, and splash hits. Ride stays with Hi-Hat / Cymbal.
 
@@ -1345,9 +1350,9 @@ Details adds Toms and Crashes sliders with the same four points. Off removes tom
 
 **Dynamics** stretches velocity around 80. `1` leaves the generated range as written. Below 1 compresses. Above 1 expands. The slider goes to 2.
 
-**Fill Complexity** only changes generated fills, as described above. A groove has no generated fill for it to rewrite.
+**Fill Complexity** mixes with pad complexity on generated fills, as described above. On a groove, the last bar is the fill: low values thin last-bar off-beats, high values keep them, and last-bar velocity follows the slider. Default `0.5` leaves last-bar velocity as the Fills control already set it.
 
-**Phrase Variation** is used by electronic drummers. Later bars sometimes move one off-beat hit a sixteenth or drop it. Acoustic drummers and grooves do not use it.
+**Phrase Variation** is used by electronic drummers. Later bars sometimes move one off-beat hit a sixteenth or drop it. Acoustic drummers do not use it. Grooves use the same later-bar change. `0` leaves the loaded bars as written.
 
 **Tempo** on a drummer phrase can switch the pattern to half-time or double-time. Automatic does that when the project tempo is more than 1.45 times the character’s default, or less than that ratio. On a groove, Half Time stretches note positions and lengths by 2, and Double Time shrinks them by half. Automatic leaves the groove timing as loaded.
 

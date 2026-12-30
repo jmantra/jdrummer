@@ -757,6 +757,58 @@ impl<V> Poly<V> {
         }
     }
 
+    /// Render each active voice into a scratch pair, then hand that dry voice to `each`.
+    /// Used to fan a hit out to Main and to a multi-out bus without rendering the voice twice.
+    pub fn render_each<S, F>(&mut self, n: usize, shared: &S, ctl: &Ctl, mut each: F)
+    where
+        V: Voice<S>,
+        F: FnMut(&V, &[f32], &[f32]),
+    {
+        let lifting = self.slots.iter().any(|s| s.lift > 0.0);
+        for i in 0..self.voices.len() {
+            if !self.voices[i].active() {
+                continue;
+            }
+            let (c, g, lift, tilt) = if !self.mpe.active() && !lifting {
+                (None, 1.0, 0.0, None)
+            } else {
+                let ch = self.slots[i].chan;
+                let c = self.mpe.voice_ctl(ch, ctl);
+                let g = if c.is_some() { self.mpe.gain(ch) } else { 1.0 };
+                let lift = if self.slots[i].released { self.slots[i].lift } else { 0.0 };
+                let tilt = if self.mpe.slide_tilt && c.is_some() { self.mpe.timbre(ch) } else { None };
+                (c, g, lift, tilt)
+            };
+            let (mut sl, mut sr) = (std::mem::take(&mut self.mpe.sl), std::mem::take(&mut self.mpe.sr));
+            sl.clear();
+            sl.resize(n, 0.0);
+            sr.clear();
+            sr.resize(n, 0.0);
+            self.voices[i].render(&mut sl, &mut sr, shared, c.as_ref().unwrap_or(ctl));
+            if tilt.is_some() {
+                self.slots[i].fx.block(&mut sl, &mut sr, tilt, ctl.rate);
+            }
+            if g != 1.0 || lift > 0.0 {
+                let mut lg = self.slots[i].lift_gain;
+                for k in 0..n {
+                    if lift > 0.0 {
+                        lg *= lift;
+                    }
+                    sl[k] *= g * lg;
+                    sr[k] *= g * lg;
+                }
+                self.slots[i].lift_gain = lg;
+                if lift > 0.0 && lg < 1e-5 {
+                    self.voices[i].kill(ctl.rate);
+                    self.slots[i].killed = true;
+                }
+            }
+            each(&self.voices[i], &sl, &sr);
+            self.mpe.sl = sl;
+            self.mpe.sr = sr;
+        }
+    }
+
     pub fn active_count<S>(&self) -> usize
     where
         V: Voice<S>,

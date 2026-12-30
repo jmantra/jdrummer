@@ -201,6 +201,8 @@ pub struct DrumMachineDesigner {
     inputs: [u8; 128],
     /// Room for the sample pads, matching the drum kit's Room knob.
     room: Room,
+    /// Scratch multi-out buffers for pad samples, so fan-out does not allocate while rendering.
+    fan_groups: Vec<(Vec<f32>, Vec<f32>)>,
 }
 
 impl DrumMachineDesigner {
@@ -216,6 +218,7 @@ impl DrumMachineDesigner {
             pad_kits: [0; 128],
             inputs: std::array::from_fn(|n| n as u8),
             room: Room::new(rate, 0.45),
+            fan_groups: (0..crate::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
         };
         d.apply();
         d
@@ -513,6 +516,56 @@ impl Instrument for DrumMachineDesigner {
 }
 
 impl DrumMachineDesigner {
+    /// Main keeps the full mix. Each pad fans out by the note that pad plays.
+    pub fn render_fanout(&mut self, l: &mut [f32], r: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        self.drums.render_fanout(l, r, groups);
+        let n = l.len().min(r.len());
+        let vol = lg_dsp::db_to_gain(self.params.get(0));
+        let room = self.params.get(1);
+        if self.fan_groups.len() != groups.len() {
+            self.fan_groups = (0..groups.len()).map(|_| (Vec::new(), Vec::new())).collect();
+        }
+        for (a, b) in &mut self.fan_groups {
+            a.resize(n, 0.0);
+            b.resize(n, 0.0);
+            a[..n].fill(0.0);
+            b[..n].fill(0.0);
+        }
+        let mut fan_groups = std::mem::take(&mut self.fan_groups);
+        let mut pos = 0;
+        while pos < n {
+            let m = (n - pos).min(CHUNK);
+            let mut sl = [0.0f32; CHUNK];
+            let mut sr = [0.0f32; CHUNK];
+            for q in self.quick.iter_mut().flatten() {
+                let mut ql = [0.0f32; CHUNK];
+                let mut qr = [0.0f32; CHUNK];
+                q.render_fanout(&mut ql[..m], &mut qr[..m], &mut fan_groups);
+                for i in 0..m {
+                    sl[i] += ql[i];
+                    sr[i] += qr[i];
+                }
+            }
+            if room > 0.0 {
+                self.room.process(&mut sl[..m], &mut sr[..m], room);
+            }
+            for i in 0..m {
+                l[pos + i] += sl[i] * vol;
+                r[pos + i] += sr[i] * vol;
+            }
+            pos += m;
+        }
+        for (dst, src) in groups.iter_mut().zip(fan_groups.iter()) {
+            for i in 0..n.min(dst.0.len()).min(src.0.len()) {
+                dst.0[i] += src.0[i] * vol;
+            }
+            for i in 0..n.min(dst.1.len()).min(src.1.len()) {
+                dst.1[i] += src.1[i] * vol;
+            }
+        }
+        self.fan_groups = fan_groups;
+    }
+
     /// One pad sounds (by its own note).
     fn pad_on(&mut self, p: u8, v: u8) {
         self.pad_on_ch(p, v, None)

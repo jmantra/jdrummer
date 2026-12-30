@@ -145,10 +145,10 @@ impl KitLevel {
     }
 }
 
-/// Which hits of a group stay at `level`. Each item is `(velocity, off_beat)`, in time order.
-/// Low and Medium keep hits spread across the whole phrase, preferring the louder on-beat
+/// Which hits of a group stay at `level`. Each item is `(velocity, off_beat, pos)`, in time order.
+/// Low and Medium keep hits spread across the phrase time, preferring the louder on-beat
 /// stroke in each slice. High keeps every hit.
-pub fn kit_level_keep_mask(level: KitLevel, hits: &[(f32, bool)]) -> Vec<bool> {
+pub fn kit_level_keep_mask(level: KitLevel, hits: &[(f32, bool, u32)]) -> Vec<bool> {
     let n = hits.len();
     let keep = level.keep_count(n);
     if keep == n {
@@ -157,20 +157,45 @@ pub fn kit_level_keep_mask(level: KitLevel, hits: &[(f32, bool)]) -> Vec<bool> {
     if keep == 0 {
         return vec![false; n];
     }
-    let better = |a: usize, b: usize| {
-        hits[a].1.cmp(&hits[b].1).then(hits[b].0.total_cmp(&hits[a].0)).then(a.cmp(&b)).is_lt()
+    let t0 = hits.iter().map(|h| h.2).min().unwrap_or(0);
+    let t1 = hits.iter().map(|h| h.2).max().unwrap_or(0);
+    let span = t1.saturating_sub(t0).max(1) as u64;
+    let better = |a: usize, b: usize, center: u32| {
+        hits[a]
+            .1
+            .cmp(&hits[b].1)
+            .then(hits[b].0.total_cmp(&hits[a].0))
+            .then(hits[a].2.abs_diff(center).cmp(&hits[b].2.abs_diff(center)))
+            .then(a.cmp(&b))
+            .is_lt()
     };
     let mut mask = vec![false; n];
     for bucket in 0..keep {
-        let start = bucket * n / keep;
-        let end = ((bucket + 1) * n / keep).max(start + 1).min(n);
-        let mut best = start;
-        for i in start + 1..end {
-            if better(i, best) {
-                best = i;
+        let start_t = t0 + (bucket as u64 * span / keep as u64) as u32;
+        let end_t = if bucket + 1 == keep { t1 + 1 } else { t0 + ((bucket as u64 + 1) * span / keep as u64) as u32 };
+        let center = start_t + end_t.saturating_sub(start_t) / 2;
+        let mut best = None;
+        for i in 0..n {
+            if mask[i] {
+                continue;
+            }
+            if hits[i].2 >= start_t && hits[i].2 < end_t && best.is_none_or(|b| better(i, b, center)) {
+                best = Some(i);
             }
         }
-        mask[best] = true;
+        if best.is_none() {
+            for i in 0..n {
+                if mask[i] {
+                    continue;
+                }
+                if best.is_none_or(|b| hits[i].2.abs_diff(center) < hits[b].2.abs_diff(center) || (hits[i].2.abs_diff(center) == hits[b].2.abs_diff(center) && better(i, b, center))) {
+                    best = Some(i);
+                }
+            }
+        }
+        if let Some(i) = best {
+            mask[i] = true;
+        }
     }
     mask
 }
@@ -680,11 +705,11 @@ fn kit_choices(mut hits: Vec<Hit>, p: &DrummerParams, ch: &Character, region: &R
     let mut keep = vec![true; hits.len()];
     for group in 0..5u8 {
         let idxs: Vec<usize> = hits.iter().enumerate().filter(|(_, h)| group_of(h.piece) == group).map(|(i, _)| i).collect();
-        let spec: Vec<(f32, bool)> = idxs
+        let spec: Vec<(f32, bool, u32)> = idxs
             .iter()
             .map(|&i| {
                 let off_beat = (hits[i].tick.saturating_sub(region.start) % beat_t.max(1)) != 0;
-                (hits[i].vel, off_beat)
+                (hits[i].vel, off_beat, hits[i].tick)
             })
             .collect();
         let mask = kit_level_keep_mask(level_of(group), &spec);
@@ -915,64 +940,112 @@ fn build_groove(params: &DrummerParams, ch: &Character, kind: SectionKind, c: f3
     let open_hat_every = if cymbal == Piece::HatClosed && (style.open_hats * 0.6 + params.hihat * 0.4) > 0.25 + r.f() * 0.3 { if c > 0.5 { 2 } else { 4 } } else { 0 };
     // percussion
     let perc_on = params.percussion.on();
+    let perc = if perc_on { percussion_pattern(params, c, steps, bpb, &backbeats, &mut r) } else { Vec::new() };
+    GrooveBars { kick, snare_extra, backbeats, hat_steps, cymbal, open_hat_every, perc, perc_on }
+}
+
+/// One bar of percussion steps for the current variation: `(step, piece, accent)`.
+pub fn percussion_pattern(params: &DrummerParams, complexity: f32, steps: u32, bpb: u32, backbeats: &[u32], r: &mut crate::Rng) -> Vec<(u32, Piece, f32)> {
+    let c = complexity.clamp(0.0, 1.0);
+    let pv = if params.percussion.variation == 0 { 1 + (c * (PERCUSSION_VARIATIONS - 1) as f32).round() as u8 } else { params.percussion.variation.min(PERCUSSION_VARIATIONS) };
+    let half = (bpb / 2).max(1);
     let mut perc = Vec::new();
-    if perc_on {
-        let pv = if params.percussion.variation == 0 { 1 + (c * (PERCUSSION_VARIATIONS - 1) as f32).round() as u8 } else { params.percussion.variation.min(PERCUSSION_VARIATIONS) };
-        let half = (bpb / 2).max(1);
-        match pv {
-            1 => {
-                for &s in &backbeats {
-                    perc.push((s, Piece::Tambourine, 10.0));
+    match pv {
+        1 => {
+            for &s in backbeats {
+                perc.push((s, Piece::Tambourine, 10.0));
+            }
+        }
+        2 => {
+            for s in (0..steps).step_by(half as usize) {
+                perc.push((s, Piece::Tambourine, if s % bpb == 0 { 8.0 } else { -2.0 }));
+            }
+        }
+        3 => {
+            for s in (0..steps).step_by(half as usize) {
+                perc.push((s, Piece::Shaker, if s % bpb == 0 { 0.0 } else { 6.0 }));
+            }
+        }
+        4 => {
+            for s in 0..steps {
+                perc.push((s, Piece::Shaker, if s % 2 == 1 { 4.0 } else { -6.0 }));
+            }
+        }
+        5 => {
+            for s in (0..steps).step_by(bpb as usize) {
+                perc.push((s, Piece::Cowbell, if s == 0 { 6.0 } else { 0.0 }));
+            }
+            for &s in backbeats {
+                perc.push((s, Piece::Tambourine, 6.0));
+            }
+        }
+        6 => {
+            for s in 0..steps {
+                let p = if s % 4 == 3 { Some(Piece::Conga) } else if s % 4 == 2 && r.chance(0.6) { Some(Piece::Bongo) } else { None };
+                if let Some(p) = p {
+                    perc.push((s, p, 2.0));
                 }
             }
-            2 => {
-                for s in (0..steps).step_by(half as usize) {
-                    perc.push((s, Piece::Tambourine, if s % bpb == 0 { 8.0 } else { -2.0 }));
+            for s in (0..steps).step_by(half as usize) {
+                perc.push((s, Piece::Shaker, -4.0));
+            }
+        }
+        _ => {
+            for s in 0..steps {
+                if r.chance(0.3 + 0.4 * c) || s % bpb == 0 {
+                    let p = *r.pick(&[Piece::Conga, Piece::Bongo, Piece::Timbale, Piece::Woodblock]);
+                    perc.push((s, p, if s % bpb == 0 { 8.0 } else { 0.0 }));
                 }
             }
-            3 => {
-                for s in (0..steps).step_by(half as usize) {
-                    perc.push((s, Piece::Shaker, if s % bpb == 0 { 0.0 } else { 6.0 }));
-                }
-            }
-            4 => {
-                for s in 0..steps {
-                    perc.push((s, Piece::Shaker, if s % 2 == 1 { 4.0 } else { -6.0 }));
-                }
-            }
-            5 => {
-                for s in (0..steps).step_by(bpb as usize) {
-                    perc.push((s, Piece::Cowbell, if s == 0 { 6.0 } else { 0.0 }));
-                }
-                for &s in &backbeats {
-                    perc.push((s, Piece::Tambourine, 6.0));
-                }
-            }
-            6 => {
-                for s in 0..steps {
-                    let p = if s % 4 == 3 { Some(Piece::Conga) } else if s % 4 == 2 && r.chance(0.6) { Some(Piece::Bongo) } else { None };
-                    if let Some(p) = p {
-                        perc.push((s, p, 2.0));
-                    }
-                }
-                for s in (0..steps).step_by(half as usize) {
-                    perc.push((s, Piece::Shaker, -4.0));
-                }
-            }
-            _ => {
-                for s in 0..steps {
-                    if r.chance(0.3 + 0.4 * c) || s % bpb == 0 {
-                        let p = *r.pick(&[Piece::Conga, Piece::Bongo, Piece::Timbale, Piece::Woodblock]);
-                        perc.push((s, p, if s % bpb == 0 { 8.0 } else { 0.0 }));
-                    }
-                }
-                for &s in &backbeats {
-                    perc.push((s, Piece::Clap, 10.0));
-                }
+            for &s in backbeats {
+                perc.push((s, Piece::Clap, 10.0));
             }
         }
     }
-    GrooveBars { kick, snare_extra, backbeats, hat_steps, cymbal, open_hat_every, perc, perc_on }
+    perc
+}
+
+/// Percussion notes for a phrase that has none of its own. Velocities stay at or above 40.
+pub fn groove_percussion(params: &DrummerParams, signature: (u8, u8), length: u32) -> Vec<Note> {
+    if !params.percussion.on() {
+        return Vec::new();
+    }
+    let bar = crate::bar_ticks(signature).max(1);
+    let (beats, beat_t) = crate::beats_of(signature);
+    let beat_t = beat_t.max(1);
+    let bpb = (beat_t / STEP).max(1);
+    let steps = (bar / STEP).max(1);
+    let beat_steps: Vec<u32> = (0..beats).map(|k| k * bpb).collect();
+    let mut backbeats: Vec<u32> = beat_steps.iter().enumerate().filter(|(k, _)| k % 2 == 1).map(|(_, s)| *s).collect();
+    if beats % 2 == 1 && beats > 1 {
+        backbeats.push(beat_steps[beats as usize - 1]);
+    }
+    if beats == 1 {
+        backbeats.clear();
+        backbeats.push(0);
+    }
+    let mut r = crate::Rng::derive(params.seed, 19);
+    let pattern = percussion_pattern(params, params.complexity, steps, bpb, &backbeats, &mut r);
+    let bars = length.div_ceil(bar).max(1);
+    let mut out = Vec::new();
+    for b in 0..bars {
+        for &(step, piece, accent) in &pattern {
+            let pos = b * bar + step * STEP;
+            if pos >= length {
+                continue;
+            }
+            let vel = (72.0 + accent).clamp(40.0, 120.0) as u8;
+            out.push(Note {
+                channel: 9,
+                pitch: KitMap::DrumKitDesigner.note(piece),
+                velocity: vel,
+                pos,
+                len: STEP,
+                muted: false,
+            });
+        }
+    }
+    out
 }
 
 /// Piecewise-linear interpolation through (x, y) points (flat outside them).
@@ -1194,7 +1267,7 @@ mod tests {
 
     #[test]
     fn kit_level_keep_mask_spreads_hits_across_the_phrase() {
-        let hits: Vec<(f32, bool)> = (0..16).map(|_| (80.0, false)).collect();
+        let hits: Vec<(f32, bool, u32)> = (0..16).map(|i| (80.0, false, i * 240)).collect();
         let low = kit_level_keep_mask(KitLevel::Low, &hits);
         let medium = kit_level_keep_mask(KitLevel::Medium, &hits);
         let kept = |mask: &[bool]| mask.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect::<Vec<_>>();

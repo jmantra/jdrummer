@@ -55,7 +55,34 @@ impl Plugin for Jdrummer {
     const URL: &'static str = "https://github.com/bramble-apps";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout { main_input_channels: None, main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: None,
+        main_output_channels: NonZeroU32::new(2),
+        aux_output_ports: &[
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+            new_nonzero_u32(2),
+        ],
+        names: PortNames {
+            main_output: Some("Main"),
+            aux_outputs: &lg_synth::multiout::OUTPUT_NAMES,
+            ..PortNames::const_default()
+        },
+        ..AudioIOLayout::const_default()
+    }];
     const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
     type Editor = EguiEditor<window::Window>;
@@ -76,7 +103,7 @@ impl Plugin for Jdrummer {
     fn reset(&mut self) {
         self.engine.reset();
     }
-    fn process(&mut self, buffer: &mut Buffer, _: &mut AuxiliaryBuffers, cx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, cx: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let (bpm, playing, beats0) = {
             let t = cx.transport();
             // Host playback comes from the MIDI region. The generated phrase plays from Preview.
@@ -97,7 +124,9 @@ impl Plugin for Jdrummer {
         let match_bpm = self.shared.matcher.bpm_hundredths.load(std::sync::atomic::Ordering::Relaxed) as f64 / 100.0;
         let bpm = if play_groove && match_bpm > 0.0 { match_bpm } else { bpm };
         self.engine.play_audition();
-        let [l, r] = buffer.as_slice() else { return ProcessStatus::Normal };
+        let [l, r] = buffer.as_slice() else {
+            return ProcessStatus::Normal;
+        };
         let n = l.len().min(r.len());
         let mut next = cx.next_event();
         let mut at = 0usize;
@@ -111,7 +140,8 @@ impl Plugin for Jdrummer {
             }
             let to = next.as_ref().map_or(n, |e| (e.timing() as usize).min(n)).max(at + 1).min(n);
             let host_tick = (beats0 * 960.0 + at as f64 * bpm / 60.0 * 960.0 / rate).rem_euclid(phrase_ticks);
-            self.engine.render(&mut l[at..to], &mut r[at..to], host_tick, playing, preview, bpm);
+            self.engine.render_multi(&mut l[at..to], &mut r[at..to], host_tick, playing, preview, bpm);
+            copy_groups(aux, self.engine.groups(), at, to);
             at = to;
         }
         while let Some(e) = next {
@@ -133,6 +163,22 @@ impl ClapPlugin for Jdrummer {
 impl Vst3Plugin for Jdrummer {
     const VST3_CLASS_ID: [u8; 16] = *b"jmantrajdrummer!";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum, Vst3SubCategory::Stereo];
+}
+
+fn copy_groups(aux: &mut AuxiliaryBuffers, groups: &[(Vec<f32>, Vec<f32>)], at: usize, to: usize) {
+    for (i, out) in aux.outputs.iter_mut().enumerate() {
+        let Some((gl, gr)) = groups.get(i) else { break };
+        let buf = out.as_slice();
+        if buf.len() < 2 {
+            continue;
+        }
+        let n = (to - at).min(gl.len()).min(gr.len()).min(buf[0].len().saturating_sub(at)).min(buf[1].len().saturating_sub(at));
+        if n == 0 {
+            continue;
+        }
+        buf[0][at..at + n].copy_from_slice(&gl[..n]);
+        buf[1][at..at + n].copy_from_slice(&gr[..n]);
+    }
 }
 
 nice_export_clap!(Jdrummer);

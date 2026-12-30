@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::dsp::{self, Adsr, CHUNK, Fade, Svf, SvfMode};
+use crate::multiout::{add_group, output_group_for_note};
 use crate::sampler_synth::{self, ENVS, Env, FilterUnit, LFOS, Lfo, Source, Synth, target};
 use crate::poly::{Channel, Ctl, Params, Poly, Voice};
 use crate::wav;
@@ -1729,6 +1730,62 @@ impl Instrument for Sampler {
                 a.iter_mut().take(n).for_each(|x| *x *= gl * vol);
                 b.iter_mut().take(n).for_each(|x| *x *= gr * vol);
             }
+        }
+    }
+}
+
+impl Sampler {
+    /// Main keeps the full mix. Each dry voice is also added to its jdrummer multi-out group.
+    pub fn render_fanout(&mut self, left: &mut [f32], right: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        let n = left.len().min(right.len());
+        if self.preview_zone.is_some() {
+            self.preview_ttl = self.preview_ttl.saturating_sub(n);
+            if self.preview_ttl == 0 {
+                self.preview_zone = None;
+            }
+        }
+        let mut sl = [0.0f32; CHUNK];
+        let mut sr = [0.0f32; CHUNK];
+        let (gl, gr) = self.ch.out_gains();
+        let vol = lg_dsp::db_to_gain(self.params.get(0));
+        let mut pos = 0;
+        while pos < n {
+            let m = (n - pos).min(CHUNK);
+            self.sh.vib_phase = (self.sh.vib_phase + 5.5 * m as f32 / self.rate).fract();
+            let dt = m as f32 / self.rate;
+            for k in 0..LFOS {
+                let s = self.sh.syn.lfo[k];
+                if s.on && !s.poly {
+                    let hz = s.rate(self.sh.syn.bpm);
+                    self.sh.lfo_mono_val[k] = self.sh.lfo_mono[k].advance(&s, hz, dt);
+                }
+            }
+            sl[..m].fill(0.0);
+            sr[..m].fill(0.0);
+            if self.sur.is_some() {
+                self.poly.render(&mut sl[..m], &mut sr[..m], &self.sh, &self.ch.ctl);
+            } else {
+                let (sh, ctl) = (&self.sh, &self.ch.ctl);
+                self.poly.render_each(m, sh, ctl, |v, vl, vr| {
+                    for i in 0..m {
+                        sl[i] += vl[i];
+                        sr[i] += vr[i];
+                    }
+                    add_group(groups, output_group_for_note(v.note), pos, vl, vr, gl * vol, gr * vol);
+                });
+            }
+            for i in 0..m {
+                left[pos + i] += sl[i] * gl * vol;
+                right[pos + i] += sr[i] * gr * vol;
+            }
+            if self.sh.syn.has_target[target::HOLD] {
+                let d = self.pedal || self.hold_by_mod();
+                if d != self.ch.ctl.sustain {
+                    self.ch.ctl.sustain = d;
+                    self.poly.sustain(d, &self.sh, &self.ch.ctl);
+                }
+            }
+            pos += m;
         }
     }
 }

@@ -50,6 +50,14 @@ impl Kit {
             Kit::SoundFont(k) => k.render(l, r),
         }
     }
+    fn render_fanout(&mut self, l: &mut [f32], r: &mut [f32], groups: &mut [(Vec<f32>, Vec<f32>)]) {
+        match self {
+            Kit::Synth(k) => k.render_fanout(l, r, groups),
+            Kit::Machine(k) => k.render_fanout(l, r, groups),
+            Kit::Sampled(k) => k.render_fanout(l, r, groups),
+            Kit::SoundFont(k) => k.render_fanout(l, r, groups),
+        }
+    }
     fn reset(&mut self) {
         match self {
             Kit::Synth(k) => k.reset(),
@@ -220,6 +228,10 @@ pub struct Engine {
     dmd_audio: [Option<Arc<Audio>>; PADS],
     dmd_paths: [Option<String>; PADS],
     dmd_decode: Option<Receiver<[Option<Arc<Audio>>; PADS]>>,
+    /// Dry fan-out for the 16 jdrummer multi-out buses. Main still carries the full mix.
+    groups: Vec<(Vec<f32>, Vec<f32>)>,
+    /// Scratch for one play_span slice, so fan-out does not allocate while rendering.
+    span_groups: Vec<(Vec<f32>, Vec<f32>)>,
 }
 
 impl Engine {
@@ -246,7 +258,13 @@ impl Engine {
             dmd_audio: std::array::from_fn(|_| None),
             dmd_paths: std::array::from_fn(|_| None),
             dmd_decode: None,
+            groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
+            span_groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
         }
+    }
+
+    pub fn groups(&self) -> &[(Vec<f32>, Vec<f32>)] {
+        &self.groups
     }
 
     pub fn start(&mut self, rate: f32) {
@@ -446,6 +464,15 @@ impl Engine {
 
     /// Render one slice. `tick` is the phrase position at the start of the slice, in ticks.
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32], tick: f64, playing: bool, preview: bool, bpm: f64) {
+        self.render_inner(l, r, tick, playing, preview, bpm, false);
+    }
+
+    /// Same as [`Self::render`], and also fill the 16 dry multi-out group buffers.
+    pub fn render_multi(&mut self, l: &mut [f32], r: &mut [f32], tick: f64, playing: bool, preview: bool, bpm: f64) {
+        self.render_inner(l, r, tick, playing, preview, bpm, true);
+    }
+
+    fn render_inner(&mut self, l: &mut [f32], r: &mut [f32], tick: f64, playing: bool, preview: bool, bpm: f64, fanout: bool) {
         self.pull();
         let n = l.len().min(r.len());
         if n == 0 {
@@ -456,6 +483,14 @@ impl Engine {
         let ticks_per_sample = bpm.max(1.0) / 60.0 / self.rate as f64 * 960.0;
         l[..n].fill(0.0);
         r[..n].fill(0.0);
+        if fanout {
+            for (a, b) in &mut self.groups {
+                a.resize(n, 0.0);
+                b.resize(n, 0.0);
+                a[..n].fill(0.0);
+                b[..n].fill(0.0);
+            }
+        }
         if active {
             let mut t0 = if playing { tick } else { self.preview_tick };
             t0 = t0.rem_euclid(len);
@@ -464,20 +499,20 @@ impl Engine {
             // Groove notes are often only a few ticks long; releasing them before any samples
             // are rendered silences kits that honor note-off, including SoundFonts.
             if t1 - t0 >= len {
-                self.play_span(&mut l[..n], &mut r[..n], 0.0, len, ticks_per_sample);
+                self.play_span(&mut l[..n], &mut r[..n], 0.0, len, ticks_per_sample, fanout);
             } else if t1 > len {
                 let n0 = (((len - t0) / ticks_per_sample.max(1e-12)).round() as usize).clamp(1, n.saturating_sub(1).max(1)).min(n);
-                self.play_span(&mut l[..n0], &mut r[..n0], t0, len, ticks_per_sample);
+                self.play_span(&mut l[..n0], &mut r[..n0], t0, len, ticks_per_sample, fanout);
                 for p in &mut self.pending {
                     if p.off_at > len {
                         p.off_at -= len;
                     }
                 }
                 if n0 < n {
-                    self.play_span(&mut l[n0..n], &mut r[n0..n], 0.0, t1 - len, ticks_per_sample);
+                    self.play_span(&mut l[n0..n], &mut r[n0..n], 0.0, t1 - len, ticks_per_sample, fanout);
                 }
             } else {
-                self.play_span(&mut l[..n], &mut r[..n], t0, t1, ticks_per_sample);
+                self.play_span(&mut l[..n], &mut r[..n], t0, t1, ticks_per_sample, fanout);
             }
             if !playing {
                 self.preview_tick = t1.rem_euclid(len);
@@ -487,7 +522,7 @@ impl Engine {
             for p in self.pending.drain(..) {
                 self.kit.note_off(p.pitch);
             }
-            self.kit.render(&mut l[..n], &mut r[..n]);
+            self.render_kit(&mut l[..n], &mut r[..n], fanout);
         }
         if self.shared.matcher.play_clip.load(std::sync::atomic::Ordering::Relaxed) {
             let wrapped = self.mix_clip(&mut l[..n], &mut r[..n]);
@@ -498,6 +533,16 @@ impl Engine {
             self.clip_pos = 0.0;
         }
         self.limit_peaks(&mut l[..n], &mut r[..n]);
+    }
+
+    fn render_kit(&mut self, l: &mut [f32], r: &mut [f32], fanout: bool) {
+        if fanout {
+            let mut groups = std::mem::take(&mut self.groups);
+            self.kit.render_fanout(l, r, &mut groups);
+            self.groups = groups;
+        } else {
+            self.kit.render(l, r);
+        }
     }
 
     /// Mix the matcher clip into the slice. Returns true when the clip looped.
@@ -547,7 +592,7 @@ impl Engine {
     }
 
     /// Render `[from, to)` while firing note-ons and note-offs at their ticks.
-    fn play_span(&mut self, l: &mut [f32], r: &mut [f32], from: f64, to: f64, ticks_per_sample: f64) {
+    fn play_span(&mut self, l: &mut [f32], r: &mut [f32], from: f64, to: f64, ticks_per_sample: f64, fanout: bool) {
         let n = l.len().min(r.len());
         if n == 0 {
             return;
@@ -567,7 +612,7 @@ impl Engine {
             }
             .clamp(sample, n);
             if target > sample {
-                self.kit.render(&mut l[sample..target], &mut r[sample..target]);
+                self.render_kit_span(l, r, sample, target, fanout);
                 sample = target;
             }
             if next >= to - 1e-9 {
@@ -582,9 +627,31 @@ impl Engine {
             }
         }
         if sample < n {
-            self.kit.render(&mut l[sample..n], &mut r[sample..n]);
+            self.render_kit_span(l, r, sample, n, fanout);
         }
         self.release_offs(to);
+    }
+
+    fn render_kit_span(&mut self, l: &mut [f32], r: &mut [f32], from: usize, to: usize, fanout: bool) {
+        if !fanout {
+            self.kit.render(&mut l[from..to], &mut r[from..to]);
+            return;
+        }
+        let n = to - from;
+        for (a, b) in &mut self.span_groups {
+            a.resize(n, 0.0);
+            b.resize(n, 0.0);
+            a[..n].fill(0.0);
+            b[..n].fill(0.0);
+        }
+        let mut spans = std::mem::take(&mut self.span_groups);
+        self.kit.render_fanout(&mut l[from..to], &mut r[from..to], &mut spans);
+        for (dst, src) in self.groups.iter_mut().zip(spans.iter()) {
+            let m = n.min(dst.0.len().saturating_sub(from)).min(src.0.len());
+            dst.0[from..from + m].copy_from_slice(&src.0[..m]);
+            dst.1[from..from + m].copy_from_slice(&src.1[..m]);
+        }
+        self.span_groups = spans;
     }
 
     fn release_offs(&mut self, now: f64) {
@@ -640,6 +707,50 @@ mod tests {
         let mut r = vec![0.0f32; 2048];
         kit.render(&mut l, &mut r);
         l.iter().chain(&r).fold(0.0f32, |a, x| a.max(x.abs()))
+    }
+
+    fn energy(x: &[f32]) -> f32 {
+        x.iter().map(|v| v * v).sum()
+    }
+
+    fn empty_groups(n: usize) -> Vec<(Vec<f32>, Vec<f32>)> {
+        (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (vec![0.0; n], vec![0.0; n])).collect()
+    }
+
+    fn assert_fanout(kit: &mut Kit, note: u8, group: usize, other: usize) {
+        kit.reset();
+        kit.note_on(note, 120);
+        let n = 2048;
+        let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+        let mut groups = empty_groups(n);
+        kit.render_fanout(&mut l, &mut r, &mut groups);
+        assert!(energy(&l) + energy(&r) > 1e-4, "note {note} stays on Main");
+        assert!(energy(&groups[group].0) + energy(&groups[group].1) > 1e-4, "note {note} on group {group}");
+        assert!(energy(&groups[other].0) + energy(&groups[other].1) < 1e-8, "note {note} silent on group {other}");
+    }
+
+    #[test]
+    fn fanout_puts_kick_and_snare_on_their_own_buses() {
+        let mut synth = open_kit("synth:0", 48000.0);
+        assert_fanout(&mut synth, 36, 0, 1);
+        assert_fanout(&mut synth, 38, 1, 0);
+
+        let mut dmd = open_kit("dmd:0", 48000.0);
+        assert_fanout(&mut dmd, 36, 0, 1);
+        assert_fanout(&mut dmd, 38, 1, 0);
+
+        let mut sf2 = open_kit("sf2:Travis_Barker.sf2:128:0", 48000.0);
+        if matches!(sf2, Kit::SoundFont(_)) {
+            assert_fanout(&mut sf2, 36, 0, 1);
+            assert_fanout(&mut sf2, 38, 1, 0);
+        }
+
+        let sampled = open_kit("sample:drums-modern:0", 48000.0);
+        if matches!(sampled, Kit::Sampled(_)) {
+            let mut sampled = sampled;
+            assert_fanout(&mut sampled, 36, 0, 1);
+            assert_fanout(&mut sampled, 38, 1, 0);
+        }
     }
 
     #[test]

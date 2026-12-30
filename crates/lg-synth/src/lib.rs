@@ -3,6 +3,7 @@
 pub mod character;
 pub mod dmd;
 pub mod drums;
+pub mod multiout;
 pub mod drums_dkd;
 pub mod dsp;
 pub mod patches;

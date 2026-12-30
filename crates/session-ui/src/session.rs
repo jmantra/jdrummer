@@ -768,6 +768,32 @@ mod tests {
         assert!(s.notes.iter().any(|n| perc(n) && n.pos >= mid), "Low percussion in the second half");
     }
 
+    #[test]
+    fn groove_percussion_slider_plays_when_the_midi_has_none() {
+        use lg_players::drummer::{KitLevel, KitSection};
+        use lg_players::kit::{family_of_note, Family};
+
+        let mut s = Session::default();
+        s.choose_groove("rockballad/rockballad_01");
+        let perc = |s: &Session| s.notes.iter().filter(|n| family_of_note(n.pitch) == Family::Percussion || n.pitch == 39).count();
+        s.params.percussion = KitSection::OFF;
+        s.rebuild();
+        assert_eq!(perc(&s), 0);
+        s.params.percussion.level = KitLevel::High;
+        s.rebuild();
+        let high = perc(&s);
+        assert!(high > 0, "rockballad High percussion");
+        s.params.percussion.level = KitLevel::Low;
+        s.rebuild();
+        let low = perc(&s);
+        assert!(low > 0 && low < high, "Low {low} < High {high}");
+        s.choose_groove("16beat1/16beat1_01");
+        s.params.percussion.level = KitLevel::High;
+        s.rebuild();
+        assert!(s.notes.iter().any(|n| n.pitch == 70), "MIDI 110 maps to shaker");
+        assert!(s.notes.iter().all(|n| n.pitch != 110), "unplayable 110 is remapped");
+    }
+
     fn loaded_style_clears_rendered_samples() {
         let mut s = Session::default();
         let paths = std::array::from_fn(|i| format!("/tmp/kit-{i}.wav"));
