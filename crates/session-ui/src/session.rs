@@ -341,7 +341,7 @@ impl Session {
     /// Saved state. One `key value` line each.
     pub fn write(&self) -> String {
         let p = &self.params;
-        let mut s = String::from("jdrummer 1\n");
+        let mut s = String::from("jdrummer 2\n");
         let line = |s: &mut String, k: &str, v: &str| {
             s.push_str(k);
             s.push(' ');
@@ -351,9 +351,9 @@ impl Session {
         line(&mut s, "character", &p.character);
         line(&mut s, "complexity", &p.complexity.to_string());
         line(&mut s, "intensity", &p.intensity.to_string());
-        line(&mut s, "kick", &format!("{} {}", p.kick_snare.enabled as u8, p.kick_snare.variation));
-        line(&mut s, "cymbals", &format!("{} {}", p.cymbals.enabled as u8, p.cymbals.variation));
-        line(&mut s, "percussion", &format!("{} {}", p.percussion.enabled as u8, p.percussion.variation));
+        line(&mut s, "kick", &format!("{} {}", p.kick_snare.level as u8, p.kick_snare.variation));
+        line(&mut s, "cymbals", &format!("{} {}", p.cymbals.level as u8, p.cymbals.variation));
+        line(&mut s, "percussion", &format!("{} {}", p.percussion.level as u8, p.percussion.variation));
         line(&mut s, "fills", &p.fills.to_string());
         line(&mut s, "swing", &p.swing.to_string());
         line(&mut s, "swing16", if p.swing_type == lg_players::drummer::SwingType::Sixteenths { "1" } else { "0" });
@@ -365,8 +365,8 @@ impl Session {
         line(&mut s, "humanize", &p.humanize.to_string());
         line(&mut s, "tempo", p.tempo.name());
         line(&mut s, "fill_complexity", &p.fill_complexity.to_string());
-        line(&mut s, "toms_on", &(p.toms_on as u8).to_string());
-        line(&mut s, "crashes_on", &(p.crashes_on as u8).to_string());
+        line(&mut s, "toms_level", &(p.toms_level as u8).to_string());
+        line(&mut s, "crashes_level", &(p.crashes_level as u8).to_string());
         line(&mut s, "toms", &p.toms.to_string());
         line(&mut s, "cymbal_choice", &p.cymbal_choice.to_string());
         line(&mut s, "perc_choice", &p.perc_choice.to_string());
@@ -391,21 +391,26 @@ impl Session {
         let mut s = Session::default();
         let mut saw = false;
         let mut saw_dmd = false;
+        let mut version = 1u32;
         for raw in text.lines() {
             let raw = raw.trim();
             if raw.is_empty() || raw.starts_with("jdrummer") {
-                saw |= raw.starts_with("jdrummer");
+                if let Some(rest) = raw.strip_prefix("jdrummer") {
+                    saw = true;
+                    version = rest.trim().parse().unwrap_or(1);
+                }
                 continue;
             }
             let Some((k, v)) = raw.split_once(' ') else { continue };
             let p = &mut s.params;
+            let legacy = version < 2;
             match k {
                 "character" => p.character = v.to_string(),
                 "complexity" => p.complexity = v.parse().unwrap_or(p.complexity),
                 "intensity" => p.intensity = v.parse().unwrap_or(p.intensity),
-                "kick" => p.kick_snare = parse_section(v),
-                "cymbals" => p.cymbals = parse_section(v),
-                "percussion" => p.percussion = parse_section(v),
+                "kick" => p.kick_snare = parse_section(v, legacy),
+                "cymbals" => p.cymbals = parse_section(v, legacy),
+                "percussion" => p.percussion = parse_section(v, legacy),
                 "fills" => p.fills = v.parse().unwrap_or(p.fills),
                 "swing" => p.swing = v.parse().unwrap_or(p.swing),
                 "swing16" => {
@@ -432,8 +437,10 @@ impl Session {
                     p.tempo = lg_players::drummer::TempoFeel::ALL.iter().copied().find(|t| t.name() == v).unwrap_or(p.tempo);
                 }
                 "fill_complexity" => p.fill_complexity = v.parse().unwrap_or(p.fill_complexity),
-                "toms_on" => p.toms_on = v == "1",
-                "crashes_on" => p.crashes_on = v == "1",
+                "toms_on" => p.toms_level = lg_players::drummer::KitLevel::from_legacy(v.parse().unwrap_or(1)),
+                "crashes_on" => p.crashes_level = lg_players::drummer::KitLevel::from_legacy(v.parse().unwrap_or(1)),
+                "toms_level" => p.toms_level = lg_players::drummer::KitLevel::from_u8(v.parse().unwrap_or(3)),
+                "crashes_level" => p.crashes_level = lg_players::drummer::KitLevel::from_u8(v.parse().unwrap_or(3)),
                 "toms" => p.toms = v.parse().unwrap_or(p.toms),
                 "cymbal_choice" => p.cymbal_choice = v.parse().unwrap_or(p.cymbal_choice),
                 "perc_choice" => p.perc_choice = v.parse().unwrap_or(p.perc_choice),
@@ -483,11 +490,16 @@ impl Session {
     }
 }
 
-fn parse_section(v: &str) -> lg_players::drummer::KitSection {
+fn parse_section(v: &str, legacy: bool) -> lg_players::drummer::KitSection {
     let mut it = v.split_whitespace();
-    let enabled = it.next() == Some("1");
+    let n = it.next().and_then(|x| x.parse().ok()).unwrap_or(if legacy { 1 } else { 3 });
     let variation = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-    lg_players::drummer::KitSection { enabled, variation }
+    let level = if legacy {
+        lg_players::drummer::KitLevel::from_legacy(n)
+    } else {
+        lg_players::drummer::KitLevel::from_u8(n)
+    };
+    lg_players::drummer::KitSection { level, variation }
 }
 
 #[cfg(test)]
@@ -546,7 +558,7 @@ mod tests {
         let shaped = s.notes.clone();
         assert_ne!(shaped, notes);
 
-        s.params.kick_snare.enabled = false;
+        s.params.kick_snare.level = lg_players::drummer::KitLevel::Off;
         s.rebuild();
         assert_ne!(s.notes, shaped);
         assert!(s.notes.iter().all(|n| !matches!(lg_players::kit::family_of_note(n.pitch), lg_players::kit::Family::Kick | lg_players::kit::Family::Snare)));
@@ -659,7 +671,7 @@ mod tests {
         assert_eq!(loaded.dmd.pads[0].sample.as_deref(), Some("/tmp/my kick.wav"));
         assert!(loaded.dmd.muted[1]);
         assert!(loaded.dmd.soloed[2]);
-        assert!(loaded.write().starts_with("jdrummer 1\n"));
+        assert!(loaded.write().starts_with("jdrummer 2\n"));
     }
 
     #[test]
@@ -690,9 +702,70 @@ mod tests {
         assert_eq!(loaded.dmd.source.as_deref(), Some("synth:0"));
         assert_eq!(loaded.dmd.pads[0].sample.as_deref(), Some("/tmp/kit-synth-0-36.wav"));
         assert_eq!(loaded.dmd.pads[0].kit_sample.as_deref(), Some("/tmp/kit-synth-0-36.wav"));
-        assert!(loaded.write().starts_with("jdrummer 1\n"));
+        assert!(loaded.write().starts_with("jdrummer 2\n"));
 
         loaded_style_clears_rendered_samples();
+    }
+
+    #[test]
+    fn kit_levels_survive_save_and_legacy_on_off() {
+        use lg_players::drummer::{KitLevel, KitSection};
+
+        let mut s = Session::default();
+        s.params.kick_snare = KitSection { level: KitLevel::Low, variation: 2 };
+        s.params.cymbals = KitSection { level: KitLevel::Medium, variation: 1 };
+        s.params.percussion = KitSection { level: KitLevel::High, variation: 0 };
+        s.params.toms_level = KitLevel::Off;
+        s.params.crashes_level = KitLevel::Low;
+        let loaded = Session::read(&s.write()).unwrap();
+        assert_eq!(loaded.params.kick_snare.level, KitLevel::Low);
+        assert_eq!(loaded.params.kick_snare.variation, 2);
+        assert_eq!(loaded.params.cymbals.level, KitLevel::Medium);
+        assert_eq!(loaded.params.percussion.level, KitLevel::High);
+        assert_eq!(loaded.params.toms_level, KitLevel::Off);
+        assert_eq!(loaded.params.crashes_level, KitLevel::Low);
+
+        let legacy = "jdrummer 1\ncharacter Open Rock\nkick 1 0\ncymbals 0 0\npercussion 1 3\ntoms_on 1\ncrashes_on 0\n";
+        let old = Session::read(legacy).unwrap();
+        assert_eq!(old.params.kick_snare.level, KitLevel::High);
+        assert_eq!(old.params.cymbals.level, KitLevel::Off);
+        assert_eq!(old.params.percussion.level, KitLevel::High);
+        assert_eq!(old.params.percussion.variation, 3);
+        assert_eq!(old.params.toms_level, KitLevel::High);
+        assert_eq!(old.params.crashes_level, KitLevel::Off);
+    }
+
+    #[test]
+    fn percussion_slider_changes_the_phrase() {
+        use lg_players::drummer::{KitLevel, KitSection};
+        use lg_players::kit::{family_of_note, Family};
+
+        let mut s = Session::default();
+        s.params.percussion = KitSection::AUTO;
+        s.rebuild();
+        let count = |s: &Session| s.notes.iter().filter(|n| family_of_note(n.pitch) == Family::Percussion || n.pitch == 39).count();
+        let high = count(&s);
+        assert!(high > 0, "percussion High");
+
+        s.params.percussion.level = KitLevel::Medium;
+        s.rebuild();
+        let medium = count(&s);
+        s.params.percussion.level = KitLevel::Low;
+        s.rebuild();
+        let low = count(&s);
+        s.params.percussion.level = KitLevel::Off;
+        s.rebuild();
+        assert_eq!(count(&s), 0);
+        assert!(low > 0, "percussion Low still plays");
+        assert!(low < medium, "Low {low} < Medium {medium}");
+        assert!(medium < high, "Medium {medium} < High {high}");
+
+        s.params.percussion.level = KitLevel::Low;
+        s.rebuild();
+        let mid = s.length_ticks() / 2;
+        let perc = |n: &lg_players::Note| family_of_note(n.pitch) == Family::Percussion || n.pitch == 39;
+        assert!(s.notes.iter().any(|n| perc(n) && n.pos < mid), "Low percussion in the first half");
+        assert!(s.notes.iter().any(|n| perc(n) && n.pos >= mid), "Low percussion in the second half");
     }
 
     fn loaded_style_clears_rendered_samples() {

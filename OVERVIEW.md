@@ -691,7 +691,7 @@ fn main_tab(...) {
     // Kit sections: Kick & Snare, Hi-Hat / Cymbal, Percussion
 ```
 
-Lines 206–246 are the XY pad, the six knobs, and the three kit-piece switches.
+Lines 206–246 are the XY pad, the six knobs, and the three kit-piece level sliders.
 
 ```248:313:crates/session-ui/src/panel.rs
 fn details(...) {
@@ -790,7 +790,7 @@ Lines 155–249 read a format-1 file, keep the time signature, pair note-ons wit
 ```251:411:crates/session-ui/src/grooves.rs
 pub fn shape(...) {
     ...
-        if !params.kick_snare.enabled && matches!(family, Family::Kick | Family::Snare) {
+        if !params.kick_snare.on() && matches!(family, Family::Kick | Family::Snare) {
             continue;
         }
         ...
@@ -1329,15 +1329,17 @@ On a drummer phrase, Hi-Hat helps decide open hats. Above `0.85`, closed hats be
 
 On a groove, Hi-Hat scales hat velocity by `0.45 + 0.55 × hihat`. At `0.7` or above, closed hats become open. At `0.2` or below, open hats become closed.
 
-### Kit-piece switches
+### Kit-piece levels
 
-Kick & Snare, Hi-Hat / Cymbal, and Percussion are on/off switches on Main.
+Kick & Snare, Hi-Hat / Cymbal, and Percussion are 4-point sliders on Main and Match: Off, Low, Medium, High.
 
-On a drummer phrase, Kick & Snare off removes kick, snare, ghosts, fills, and brush strokes. Hi-Hat / Cymbal off removes hats, ride, and crashes. Percussion is off by default except on percussion characters.
+Off mutes that group. Low keeps about a quarter of the hits, Medium about half, and both spread those hits across the whole phrase, preferring louder on-beat strokes. Low and Medium also play quieter. High is the full part, the same as the old On switch.
 
-On a groove, those switches mute by General MIDI family. Percussion off also mutes toms.
+On a drummer phrase, Kick & Snare Off removes kick, snare, ghosts, fills, and brush strokes. Hi-Hat / Cymbal Off removes hats, ride, and crashes. Percussion is Off by default except on percussion characters.
 
-Details adds Toms On/Off and Crashes On/Off. Those remove tom hits, or crash, china, and splash hits.
+On a groove, those sliders act by General MIDI family. Hand clap (MIDI 39) follows Percussion. Percussion no longer mutes toms.
+
+Details adds Toms and Crashes sliders with the same four points. Off removes tom hits, or crash, china, and splash hits. Ride stays with Hi-Hat / Cymbal.
 
 ### Details controls
 

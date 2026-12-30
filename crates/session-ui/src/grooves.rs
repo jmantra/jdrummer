@@ -251,7 +251,7 @@ fn parse_midi(bytes: &[u8]) -> Option<Parsed> {
 /// Apply the drummer controls to a loaded groove. The MIDI notes are the source; the controls
 /// thin, mute, time and scale those notes.
 pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signature: (u8, u8), length: u32, kit: KitMap) -> Vec<Note> {
-    use lg_players::drummer::{SnareMode, SwingType, TempoFeel};
+    use lg_players::drummer::{kit_level_keep_mask, SnareMode, SwingType, TempoFeel};
     use lg_players::{beats_of, Rng};
 
     let bar = lg_players::bar_ticks(signature).max(1);
@@ -278,22 +278,48 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
     let feel_off = -(feel * if feel < 0.0 { 42.0 } else { 32.0 });
     let last_bar = length.saturating_sub(bar);
     let mut out = Vec::new();
-
+    let groove_family = |pitch: u8| {
+        if pitch == 39 {
+            Family::Percussion
+        } else {
+            family_of_note(pitch)
+        }
+    };
+    let group_of = |pitch: u8| {
+        if matches!(pitch, 49 | 52 | 55 | 57) {
+            4u8
+        } else {
+            match groove_family(pitch) {
+                Family::Kick | Family::Snare => 0,
+                Family::HiHat | Family::Cymbal => 1,
+                Family::Percussion => 2,
+                Family::Tom => 3,
+            }
+        }
+    };
+    let level_of = |group: u8| match group {
+        0 => params.kick_snare.level,
+        1 => params.cymbals.level,
+        2 => params.percussion.level,
+        3 => params.toms_level,
+        _ => params.crashes_level,
+    };
+    let mut survivors = Vec::new();
     for n in notes {
-        let family = family_of_note(n.pitch);
-        if !params.kick_snare.enabled && matches!(family, Family::Kick | Family::Snare) {
+        let family = groove_family(n.pitch);
+        if !params.kick_snare.on() && matches!(family, Family::Kick | Family::Snare) {
             continue;
         }
-        if !params.cymbals.enabled && matches!(family, Family::HiHat | Family::Cymbal) {
+        if !params.cymbals.on() && matches!(family, Family::HiHat | Family::Cymbal) {
             continue;
         }
-        if !params.percussion.enabled && matches!(family, Family::Tom | Family::Percussion) {
+        if !params.percussion.on() && family == Family::Percussion {
             continue;
         }
-        if !params.toms_on && family == Family::Tom {
+        if !params.toms_level.on() && family == Family::Tom {
             continue;
         }
-        if !params.crashes_on && matches!(n.pitch, 49 | 52 | 55 | 57) {
+        if !params.crashes_level.on() && matches!(n.pitch, 49 | 52 | 55 | 57) {
             continue;
         }
 
@@ -311,6 +337,36 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
         if n.pos >= last_bar && fills < 0.08 && drop.chance(0.75) {
             continue;
         }
+        survivors.push(*n);
+    }
+
+    let mut keep_level = vec![true; survivors.len()];
+    for group in 0..5u8 {
+        let idxs: Vec<usize> = survivors.iter().enumerate().filter(|(_, n)| group_of(n.pitch) == group).map(|(i, _)| i).collect();
+        let spec: Vec<(f32, bool)> = idxs.iter().map(|&i| (survivors[i].velocity as f32, survivors[i].pos % beat_t >= 8)).collect();
+        let mask = kit_level_keep_mask(level_of(group), &spec);
+        for (k, &i) in idxs.iter().enumerate() {
+            keep_level[i] = mask[k];
+        }
+    }
+
+    for (i, n) in survivors.iter().enumerate() {
+        if !keep_level[i] {
+            continue;
+        }
+        let n = *n;
+        let family = groove_family(n.pitch);
+        let crash = matches!(n.pitch, 49 | 52 | 55 | 57);
+        let level = if crash {
+            params.crashes_level
+        } else {
+            match family {
+                Family::Kick | Family::Snare => params.kick_snare.level,
+                Family::HiHat | Family::Cymbal => params.cymbals.level,
+                Family::Tom => params.toms_level,
+                Family::Percussion => params.percussion.level,
+            }
+        };
 
         let mut pitch = n.pitch;
         if matches!(pitch, 38 | 40) {
@@ -370,6 +426,7 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
         };
 
         let mut vel = n.velocity as f32;
+        vel *= level.gain();
         vel *= 0.25 + 0.75 * intensity;
         if n.velocity < 40 {
             vel *= (ghost / 0.22).clamp(0.0, 2.0);
@@ -460,6 +517,129 @@ mod tests {
             let groove = find(file.id).unwrap_or_else(|| panic!("unreadable {}", file.id));
             assert!(!groove.notes.is_empty(), "{}", file.id);
             assert!(matches!(groove.signature, (3, 4) | (4, 4) | (5, 4) | (6, 8)), "{} {:?}", file.id, groove.signature);
+        }
+    }
+
+    #[test]
+    fn kit_levels_shape_groove_families() {
+        use lg_players::drummer::{DrummerParams, KitLevel, KitSection};
+        use lg_players::kit::{family_of_note, Family, KitMap};
+
+        let groove = find("rockballad/rockballad_01").expect("groove");
+        let high = DrummerParams::default();
+        let shaped = |p: &DrummerParams| shape(&groove.notes, p, groove.signature, groove.bars * 3840, KitMap::DrumKitDesigner);
+        let count = |notes: &[Note], fam: Family| notes.iter().filter(|n| family_of_note(n.pitch) == fam).count();
+        let mean = |notes: &[Note], fam: Family| {
+            let hits: Vec<_> = notes.iter().filter(|n| family_of_note(n.pitch) == fam).collect();
+            hits.iter().map(|n| n.velocity as u32).sum::<u32>() as f32 / hits.len().max(1) as f32
+        };
+
+        let full = shaped(&high);
+        assert!(count(&full, Family::Kick) > 0);
+        assert!(count(&full, Family::Tom) > 0 || count(&groove.notes, Family::Tom) == 0);
+
+        let kick_off = DrummerParams { kick_snare: KitSection::OFF, ..high.clone() };
+        let muted = shaped(&kick_off);
+        assert_eq!(count(&muted, Family::Kick), 0);
+        assert_eq!(count(&muted, Family::Snare), 0);
+
+        let kick_low = DrummerParams { kick_snare: KitSection { level: KitLevel::Low, variation: 0 }, ..high.clone() };
+        let low = shaped(&kick_low);
+        assert!(count(&low, Family::Kick) > 0);
+        assert!(
+            count(&low, Family::Kick) < count(&full, Family::Kick) || mean(&low, Family::Kick) < mean(&full, Family::Kick) - 4.0,
+            "Low kick {} / {:.1} vs High {} / {:.1}",
+            count(&low, Family::Kick),
+            mean(&low, Family::Kick),
+            count(&full, Family::Kick),
+            mean(&full, Family::Kick)
+        );
+
+        let perc_off = DrummerParams { percussion: KitSection::OFF, ..high.clone() };
+        let no_perc = shaped(&perc_off);
+        assert_eq!(count(&no_perc, Family::Percussion), 0);
+        if count(&full, Family::Tom) > 0 {
+            assert!(count(&no_perc, Family::Tom) > 0, "Percussion Off leaves toms");
+        }
+
+        let toms_off = DrummerParams { toms_level: KitLevel::Off, ..high };
+        assert_eq!(count(&shaped(&toms_off), Family::Tom), 0);
+    }
+
+    fn groove_family(pitch: u8) -> Family {
+        if pitch == 39 {
+            Family::Percussion
+        } else {
+            family_of_note(pitch)
+        }
+    }
+
+    fn crash_pitch(pitch: u8) -> bool {
+        matches!(pitch, 49 | 52 | 55 | 57)
+    }
+
+    #[test]
+    fn kit_level_sliders_thin_groove_groups() {
+        use lg_players::drummer::{DrummerParams, KitLevel, KitSection};
+        use lg_players::kit::{Family, KitMap};
+
+        let high = DrummerParams {
+            percussion: KitSection::AUTO,
+            ..DrummerParams::default()
+        };
+        let count = |notes: &[Note], pred: &dyn Fn(u8) -> bool| notes.iter().filter(|n| pred(n.pitch)).count();
+        let mean = |notes: &[Note], pred: &dyn Fn(u8) -> bool| {
+            let hits: Vec<_> = notes.iter().filter(|n| pred(n.pitch)).collect();
+            hits.iter().map(|n| n.velocity as u32).sum::<u32>() as f32 / hits.len().max(1) as f32
+        };
+        let groups: [(&str, &dyn Fn(u8) -> bool); 5] = [
+            ("kick", &|p| matches!(groove_family(p), Family::Kick | Family::Snare)),
+            ("cymbals", &|p| groove_family(p) == Family::HiHat || matches!(p, 51 | 53 | 59)),
+            ("percussion", &|p| groove_family(p) == Family::Percussion),
+            ("toms", &|p| groove_family(p) == Family::Tom),
+            ("crashes", &|p| crash_pitch(p)),
+        ];
+
+        for (group, pred) in groups {
+            let groove = catalog()
+                .iter()
+                .filter_map(|file| {
+                    let g = find(file.id)?;
+                    let n = g.notes.iter().filter(|note| pred(note.pitch)).count();
+                    (n >= 3).then_some((n, g))
+                })
+                .max_by_key(|(n, _)| *n)
+                .map(|(_, g)| g);
+            let Some(groove) = groove else {
+                assert_eq!(group, "toms", "groove with enough {group} hits");
+                continue;
+            };
+            let shaped = |p: &DrummerParams| shape(&groove.notes, p, groove.signature, groove.bars * lg_players::bar_ticks(groove.signature), KitMap::DrumKitDesigner);
+            let with_level = |level: KitLevel| {
+                let mut p = high.clone();
+                match group {
+                    "kick" => p.kick_snare.level = level,
+                    "cymbals" => p.cymbals.level = level,
+                    "percussion" => p.percussion.level = level,
+                    "toms" => p.toms_level = level,
+                    _ => p.crashes_level = level,
+                }
+                p
+            };
+            let high_notes = shaped(&with_level(KitLevel::High));
+            let medium_notes = shaped(&with_level(KitLevel::Medium));
+            let low_notes = shaped(&with_level(KitLevel::Low));
+            let off_notes = shaped(&with_level(KitLevel::Off));
+            let high_n = count(&high_notes, pred);
+            let medium_n = count(&medium_notes, pred);
+            let low_n = count(&low_notes, pred);
+            assert!(high_n > 0, "{group} High has hits in {}", groove.id);
+            assert_eq!(count(&off_notes, pred), 0, "{group} Off");
+            assert!(low_n > 0, "{group} Low still plays");
+            assert!(low_n < medium_n, "{group} Low {low_n} < Medium {medium_n} in {}", groove.id);
+            assert!(medium_n < high_n, "{group} Medium {medium_n} < High {high_n} in {}", groove.id);
+            assert!(mean(&low_notes, pred) < mean(&medium_notes, pred), "{group} Low quieter than Medium");
+            assert!(mean(&medium_notes, pred) < mean(&high_notes, pred), "{group} Medium quieter than High");
         }
     }
 }

@@ -79,18 +79,118 @@ impl TempoFeel {
     }
 }
 
-/// One of the kit sections on the Main tab (Percussion, Hi-Hat / Cymbal, Kick & Snare): on or
-/// off, and which pattern variation it plays (0 = automatic, chosen from complexity; 1.. the
-/// variation dots).
+/// How hard a kit group plays: Off mutes it; Low and Medium are quieter and sparser; High is
+/// the full part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KitLevel {
+    Off = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+}
+
+impl KitLevel {
+    pub const ALL: [KitLevel; 4] = [KitLevel::Off, KitLevel::Low, KitLevel::Medium, KitLevel::High];
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            0 => KitLevel::Off,
+            1 => KitLevel::Low,
+            2 => KitLevel::Medium,
+            _ => KitLevel::High,
+        }
+    }
+
+    /// Older sessions stored 0 = Off and 1 = On.
+    pub fn from_legacy(v: u8) -> Self {
+        if v == 0 { KitLevel::Off } else { KitLevel::High }
+    }
+
+    pub fn on(self) -> bool {
+        self != KitLevel::Off
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            KitLevel::Off => "Off",
+            KitLevel::Low => "Low",
+            KitLevel::Medium => "Medium",
+            KitLevel::High => "High",
+        }
+    }
+
+    pub fn gain(self) -> f32 {
+        match self {
+            KitLevel::Off => 0.0,
+            KitLevel::Low => 0.62,
+            KitLevel::Medium => 0.82,
+            KitLevel::High => 1.0,
+        }
+    }
+
+    /// How many hits of a group stay at this level.
+    pub fn keep_count(self, n: usize) -> usize {
+        if n == 0 {
+            return 0;
+        }
+        match self {
+            KitLevel::Off => 0,
+            KitLevel::High => n,
+            KitLevel::Low => ((n + 3) / 4).clamp(1, n),
+            KitLevel::Medium => {
+                let keep = (n + 1) / 2;
+                if keep == n && n > 1 { n - 1 } else { keep.max(1) }
+            }
+        }
+    }
+}
+
+/// Which hits of a group stay at `level`. Each item is `(velocity, off_beat)`, in time order.
+/// Low and Medium keep hits spread across the whole phrase, preferring the louder on-beat
+/// stroke in each slice. High keeps every hit.
+pub fn kit_level_keep_mask(level: KitLevel, hits: &[(f32, bool)]) -> Vec<bool> {
+    let n = hits.len();
+    let keep = level.keep_count(n);
+    if keep == n {
+        return vec![true; n];
+    }
+    if keep == 0 {
+        return vec![false; n];
+    }
+    let better = |a: usize, b: usize| {
+        hits[a].1.cmp(&hits[b].1).then(hits[b].0.total_cmp(&hits[a].0)).then(a.cmp(&b)).is_lt()
+    };
+    let mut mask = vec![false; n];
+    for bucket in 0..keep {
+        let start = bucket * n / keep;
+        let end = ((bucket + 1) * n / keep).max(start + 1).min(n);
+        let mut best = start;
+        for i in start + 1..end {
+            if better(i, best) {
+                best = i;
+            }
+        }
+        mask[best] = true;
+    }
+    mask
+}
+
+/// One of the kit sections on the Main tab (Percussion, Hi-Hat / Cymbal, Kick & Snare): a
+/// play level, and which pattern variation it plays (0 = automatic, chosen from complexity;
+/// 1.. the variation dots).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KitSection {
-    pub enabled: bool,
+    pub level: KitLevel,
     pub variation: u8,
 }
 
 impl KitSection {
-    pub const AUTO: KitSection = KitSection { enabled: true, variation: 0 };
-    pub const OFF: KitSection = KitSection { enabled: false, variation: 0 };
+    pub const AUTO: KitSection = KitSection { level: KitLevel::High, variation: 0 };
+    pub const OFF: KitSection = KitSection { level: KitLevel::Off, variation: 0 };
+
+    pub fn on(self) -> bool {
+        self.level.on()
+    }
 }
 
 /// The Details pop-ups' choices (index 0: Automatic).
@@ -136,9 +236,9 @@ pub struct DrummerParams {
     pub follow: f32,
     /// Fill Complexity: 0.5 follows the pad's complexity; lower simpler, higher busier fills
     pub fill_complexity: f32,
-    /// The Toms and Cymbals kit pieces on (Main view): off, no hits on them
-    pub toms_on: bool,
-    pub crashes_on: bool,
+    /// Toms and crash/china/splash play level (Details). Off removes those hits.
+    pub toms_level: KitLevel,
+    pub crashes_level: KitLevel,
     /// Details pop-ups (acoustic): Toms ([`TOM_CHOICES`]), Cymbals ([`CYMBAL_CHOICES`]),
     /// Percussion ([`PERC_CHOICES`]); 0 is Automatic
     pub toms: u8,
@@ -178,8 +278,8 @@ impl Default for DrummerParams {
             tempo: TempoFeel::Standard,
             follow: 0.0,
             fill_complexity: 0.5,
-            toms_on: true,
-            crashes_on: true,
+            toms_level: KitLevel::High,
+            crashes_level: KitLevel::High,
             toms: 0,
             cymbal_choice: 0,
             perc_choice: 0,
@@ -358,7 +458,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
         };
 
         // kick and snare
-        if params.kick_snare.enabled && !percussion_only {
+        if params.kick_snare.on() && !percussion_only {
             let mut kicks = groove.kick[which].clone();
             if !followed.is_empty() {
                 let mut fr = Rng::derive(params.seed, 50 + b as u64);
@@ -413,7 +513,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
         }
 
         // hats / ride / crash
-        if params.cymbals.enabled && !percussion_only {
+        if params.cymbals.on() && !percussion_only {
             for &s in &groove.hat_steps {
                 if s >= fill_from && !(fill_from == 0 && s == 0) {
                     continue;
@@ -450,14 +550,14 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
                 if i > 30.0 && c < 0.4 {
                     hits.push(Hit { tick: t0, piece: Piece::Crash2, vel: v - 14.0, len: STEP });
                 }
-                if !percussion_only && params.kick_snare.enabled {
+                if !percussion_only && params.kick_snare.on() {
                     hits.push(Hit { tick: t0, piece: Piece::Kick, vel: v::at(v::KICK, i) + 3.0, len: STEP });
                 }
             }
         }
 
         // brushes: the sweep, a soft stroke on every eighth
-        if style.groove == Groove::Brush && params.kick_snare.enabled && params.brush_taps {
+        if style.groove == Groove::Brush && params.kick_snare.on() && params.brush_taps {
             // Brush Taps: short taps on the beats instead of the sweep
             for k in 0..beats {
                 let s = k * beat_t / STEP;
@@ -465,7 +565,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
                     hits.push(Hit { tick: t0 + k * beat_t, piece: Piece::SideStick, vel: v::at(v::GHOST, i) + 18.0, len: STEP / 2 });
                 }
             }
-        } else if style.groove == Groove::Brush && params.kick_snare.enabled {
+        } else if style.groove == Groove::Brush && params.kick_snare.on() {
             let half = (beat_t / 2).max(STEP);
             for k in 0..(bar_t / half) {
                 let s = k * half / STEP;
@@ -475,7 +575,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
             }
         }
         // trap: hi-hat rolls (triplet and 32nd ratchets) into a beat
-        if style.groove == Groove::Trap && params.cymbals.enabled && fill_from == steps && detail.chance(0.2 + 0.6 * c) {
+        if style.groove == Groove::Trap && params.cymbals.on() && fill_from == steps && detail.chance(0.2 + 0.6 * c) {
             let k = detail.below(beats.max(1));
             let start = t0 + k * beat_t + beat_t / 2;
             let (n, gap) = if detail.chance(0.5) { (3, beat_t / 6) } else { (4, beat_t / 8) };
@@ -496,7 +596,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
 
         // ghost notes
         let g = params.ghost_notes.clamp(0.0, 1.0) * style.ghosts;
-        if g > 0.0 && params.kick_snare.enabled && !percussion_only {
+        if g > 0.0 && params.kick_snare.on() && !percussion_only {
             let expect = (beats as f32 * beat_t as f32 / 960.0 / 3.0) * 1.8 * g.powf(0.9) * if fill_bar { 0.6 } else { 1.0 };
             let n = detail.round(expect);
             let mut taken: Vec<u32> = Vec::new();
@@ -516,7 +616,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
         }
 
         // the fill
-        if fill_bar && params.kick_snare.enabled && !percussion_only {
+        if fill_bar && params.kick_snare.on() && !percussion_only {
             let fc = (c + (params.fill_complexity - 0.5) * 1.2).clamp(0.0, 1.0);
             fill(&mut hits, &mut detail, params, ch, t0, fill_from, steps, beat_t, i, fc);
         }
@@ -552,12 +652,56 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
     finish(out, region)
 }
 
-/// The kit-piece switches and Details pop-ups on the hits: toms and cymbals off, which toms,
+/// The kit-piece levels and Details pop-ups on the hits: toms and crashes, which toms,
 /// cymbals and percussion play; for electronic drummers each piece's complexity and the phrase
 /// variation from bar to bar.
 fn kit_choices(mut hits: Vec<Hit>, p: &DrummerParams, ch: &Character, region: &RegionSpec, bar_t: u32, beat_t: u32) -> Vec<Hit> {
     use crate::kit::Family;
-    hits.retain(|h| (p.toms_on || h.piece.family() != Family::Tom) && (p.crashes_on || !matches!(h.piece, Piece::Crash | Piece::Crash2 | Piece::Splash | Piece::China)));
+    hits.retain(|h| (p.toms_level.on() || h.piece.family() != Family::Tom) && (p.crashes_level.on() || !matches!(h.piece, Piece::Crash | Piece::Crash2 | Piece::Splash | Piece::China)));
+    let group_of = |piece: Piece| {
+        if matches!(piece, Piece::Crash | Piece::Crash2 | Piece::Splash | Piece::China) {
+            4u8
+        } else {
+            match piece.family() {
+                Family::Kick | Family::Snare => 0,
+                Family::HiHat | Family::Cymbal => 1,
+                Family::Percussion => 2,
+                Family::Tom => 3,
+            }
+        }
+    };
+    let level_of = |group: u8| match group {
+        0 => p.kick_snare.level,
+        1 => p.cymbals.level,
+        2 => p.percussion.level,
+        3 => p.toms_level,
+        _ => p.crashes_level,
+    };
+    let mut keep = vec![true; hits.len()];
+    for group in 0..5u8 {
+        let idxs: Vec<usize> = hits.iter().enumerate().filter(|(_, h)| group_of(h.piece) == group).map(|(i, _)| i).collect();
+        let spec: Vec<(f32, bool)> = idxs
+            .iter()
+            .map(|&i| {
+                let off_beat = (hits[i].tick.saturating_sub(region.start) % beat_t.max(1)) != 0;
+                (hits[i].vel, off_beat)
+            })
+            .collect();
+        let mask = kit_level_keep_mask(level_of(group), &spec);
+        for (k, &i) in idxs.iter().enumerate() {
+            keep[i] = mask[k];
+            if mask[k] {
+                hits[i].vel *= level_of(group).gain();
+            }
+        }
+    }
+    let mut kept = Vec::with_capacity(hits.len());
+    for (i, hit) in hits.into_iter().enumerate() {
+        if keep[i] {
+            kept.push(hit);
+        }
+    }
+    hits = kept;
     for h in hits.iter_mut() {
         h.piece = match (h.piece.family(), h.piece) {
             (Family::Tom, t) => match p.toms {
@@ -770,7 +914,7 @@ fn build_groove(params: &DrummerParams, ch: &Character, kind: SectionKind, c: f3
     }
     let open_hat_every = if cymbal == Piece::HatClosed && (style.open_hats * 0.6 + params.hihat * 0.4) > 0.25 + r.f() * 0.3 { if c > 0.5 { 2 } else { 4 } } else { 0 };
     // percussion
-    let perc_on = params.percussion.enabled || style.groove == Groove::Percussion;
+    let perc_on = params.percussion.on();
     let mut perc = Vec::new();
     if perc_on {
         let pv = if params.percussion.variation == 0 { 1 + (c * (PERCUSSION_VARIATIONS - 1) as f32).round() as u8 } else { params.percussion.variation.min(PERCUSSION_VARIATIONS) };
@@ -917,12 +1061,12 @@ mod tests {
         let base = DrummerParams { fills: 0.9, complexity: 0.2, ..Default::default() };
         let with = generate(&base, &region, None);
         assert!(fam(&with, &base, crate::kit::Family::Tom) > 0, "fills on toms");
-        let off = DrummerParams { toms_on: false, ..base.clone() };
+        let off = DrummerParams { toms_level: KitLevel::Off, ..base.clone() };
         assert_eq!(fam(&generate(&off, &region, None), &off, crate::kit::Family::Tom), 0);
         let floor = DrummerParams { toms: 3, ..base.clone() };
         let kit = floor.character().kit_map();
         assert!(generate(&floor, &region, None).iter().filter_map(|x| kit.piece(x.pitch)).filter(|p| p.family() == crate::kit::Family::Tom).all(|p| p == Piece::TomFloor));
-        let nocrash = DrummerParams { crashes_on: false, ..base.clone() };
+        let nocrash = DrummerParams { crashes_level: KitLevel::Off, ..base.clone() };
         assert!(generate(&nocrash, &region, None).iter().all(|x| !matches!(kit.piece(x.pitch), Some(Piece::Crash | Piece::Crash2))));
         // Fill Complexity: busier fills when higher
         let simple = generate(&DrummerParams { fill_complexity: 0.0, ..base.clone() }, &region, None).len();
@@ -933,5 +1077,133 @@ mod tests {
         let full = generate(&edm, &region, None).len();
         let thin = generate(&DrummerParams { piece_complexity: [1.0, 1.0, 0.0, 1.0], ..edm.clone() }, &region, None).len();
         assert!(thin < full);
+    }
+
+    #[test]
+    fn kit_levels_mute_and_thin() {
+        let region = RegionSpec::new(0, 3840 * 8, (4, 4));
+        let fam = |n: &[Note], p: &DrummerParams, f: crate::kit::Family| {
+            n.iter().filter(|x| p.character().kit_map().piece(x.pitch).map(|pc| pc.family()) == Some(f)).count()
+        };
+        let mean_vel = |n: &[Note], p: &DrummerParams, f: crate::kit::Family| {
+            let hits: Vec<_> = n.iter().filter(|x| p.character().kit_map().piece(x.pitch).map(|pc| pc.family()) == Some(f)).collect();
+            hits.iter().map(|x| x.velocity as u32).sum::<u32>() as f32 / hits.len().max(1) as f32
+        };
+        let high = DrummerParams::default();
+        let high_notes = generate(&high, &region, None);
+        let off = DrummerParams { kick_snare: KitSection::OFF, ..high.clone() };
+        let off_notes = generate(&off, &region, None);
+        assert_eq!(fam(&off_notes, &off, crate::kit::Family::Kick), 0);
+        assert_eq!(fam(&off_notes, &off, crate::kit::Family::Snare), 0);
+        assert!(fam(&high_notes, &high, crate::kit::Family::Kick) > 0);
+
+        let low = DrummerParams { kick_snare: KitSection { level: KitLevel::Low, variation: 0 }, ..high.clone() };
+        let low_notes = generate(&low, &region, None);
+        let high_kicks = fam(&high_notes, &high, crate::kit::Family::Kick) + fam(&high_notes, &high, crate::kit::Family::Snare);
+        let low_kicks = fam(&low_notes, &low, crate::kit::Family::Kick) + fam(&low_notes, &low, crate::kit::Family::Snare);
+        assert!(low_kicks > 0, "Low still plays kick and snare");
+        assert!(low_kicks < high_kicks || mean_vel(&low_notes, &low, crate::kit::Family::Kick) < mean_vel(&high_notes, &high, crate::kit::Family::Kick) - 4.0,
+            "Low {low_kicks} notes vs High {high_kicks}");
+
+        let hats_off = DrummerParams { cymbals: KitSection::OFF, ..high.clone() };
+        assert_eq!(fam(&generate(&hats_off, &region, None), &hats_off, crate::kit::Family::HiHat), 0);
+
+        let toms_low = DrummerParams { fills: 0.9, complexity: 0.2, toms_level: KitLevel::Low, ..high.clone() };
+        let toms_high = DrummerParams { fills: 0.9, complexity: 0.2, toms_level: KitLevel::High, ..high };
+        let low_toms = generate(&toms_low, &region, None);
+        let high_toms = generate(&toms_high, &region, None);
+        assert!(fam(&high_toms, &toms_high, crate::kit::Family::Tom) > 0);
+        assert!(fam(&low_toms, &toms_low, crate::kit::Family::Tom) <= fam(&high_toms, &toms_high, crate::kit::Family::Tom));
+    }
+
+    fn crash_piece(p: Piece) -> bool {
+        matches!(p, Piece::Crash | Piece::Crash2 | Piece::Splash | Piece::China)
+    }
+
+    fn ride_piece(p: Piece) -> bool {
+        matches!(p, Piece::Ride | Piece::RideBell)
+    }
+
+    #[test]
+    fn kit_level_sliders_thin_every_group() {
+        let region = RegionSpec::new(0, 3840 * 8, (4, 4));
+        let kit = DrummerParams::default().character().kit_map();
+        let piece_of = |n: &Note| kit.piece(n.pitch);
+        let count = |notes: &[Note], pred: &dyn Fn(Piece) -> bool| notes.iter().filter(|n| piece_of(n).is_some_and(pred)).count();
+        let mean = |notes: &[Note], pred: &dyn Fn(Piece) -> bool| {
+            let hits: Vec<_> = notes.iter().filter(|n| piece_of(n).is_some_and(pred)).collect();
+            hits.iter().map(|n| n.velocity as u32).sum::<u32>() as f32 / hits.len().max(1) as f32
+        };
+        let with_level = |base: &DrummerParams, group: &str, level: KitLevel| {
+            let mut p = base.clone();
+            match group {
+                "kick" => p.kick_snare.level = level,
+                "cymbals" => p.cymbals.level = level,
+                "percussion" => p.percussion.level = level,
+                "toms" => p.toms_level = level,
+                _ => p.crashes_level = level,
+            }
+            p
+        };
+
+        let base = DrummerParams {
+            fills: 0.9,
+            percussion: KitSection::AUTO,
+            ..DrummerParams::default()
+        };
+        let groups: [(&str, &dyn Fn(Piece) -> bool); 5] = [
+            ("kick", &|p| matches!(p.family(), crate::kit::Family::Kick | crate::kit::Family::Snare)),
+            ("cymbals", &|p| p.family() == crate::kit::Family::HiHat || ride_piece(p)),
+            ("percussion", &|p| p.family() == crate::kit::Family::Percussion || p == Piece::Clap),
+            ("toms", &|p| p.family() == crate::kit::Family::Tom),
+            ("crashes", &|p| crash_piece(p)),
+        ];
+
+        for (group, pred) in groups {
+            let high = generate(&with_level(&base, group, KitLevel::High), &region, None);
+            let medium = generate(&with_level(&base, group, KitLevel::Medium), &region, None);
+            let low = generate(&with_level(&base, group, KitLevel::Low), &region, None);
+            let off = generate(&with_level(&base, group, KitLevel::Off), &region, None);
+            let high_n = count(&high, pred);
+            let medium_n = count(&medium, pred);
+            let low_n = count(&low, pred);
+            assert!(high_n > 0, "{group} High has hits");
+            assert_eq!(count(&off, pred), 0, "{group} Off");
+            assert!(low_n > 0, "{group} Low still plays");
+            assert!(low_n < medium_n, "{group} Low {low_n} < Medium {medium_n}");
+            assert!(medium_n < high_n, "{group} Medium {medium_n} < High {high_n}");
+            assert!(mean(&low, pred) < mean(&medium, pred), "{group} Low quieter than Medium");
+            assert!(mean(&medium, pred) < mean(&high, pred), "{group} Medium quieter than High");
+        }
+
+        let claps = DrummerParams { perc_choice: 3, percussion: KitSection::AUTO, ..DrummerParams::default() };
+        let clap_high = generate(&DrummerParams { percussion: KitSection { level: KitLevel::High, variation: 0 }, ..claps.clone() }, &region, None);
+        let clap_low = generate(&DrummerParams { percussion: KitSection { level: KitLevel::Low, variation: 0 }, ..claps.clone() }, &region, None);
+        let clap_off = generate(&DrummerParams { percussion: KitSection::OFF, ..claps }, &region, None);
+        let clap_count = |notes: &[Note]| notes.iter().filter(|n| piece_of(n) == Some(Piece::Clap)).count();
+        assert!(clap_count(&clap_high) > 0, "Claps choice plays claps");
+        assert_eq!(clap_count(&clap_off), 0);
+        assert!(clap_count(&clap_low) < clap_count(&clap_high), "Percussion Low thins remapped claps");
+
+        let low_perc = generate(&with_level(&base, "percussion", KitLevel::Low), &region, None);
+        let mid = region.length / 2;
+        let perc = |n: &Note| piece_of(n).is_some_and(|p| p.family() == crate::kit::Family::Percussion || p == Piece::Clap);
+        assert!(low_perc.iter().any(|n| perc(n) && n.pos < mid), "Low percussion in the first half");
+        assert!(low_perc.iter().any(|n| perc(n) && n.pos >= mid), "Low percussion in the second half");
+    }
+
+    #[test]
+    fn kit_level_keep_mask_spreads_hits_across_the_phrase() {
+        let hits: Vec<(f32, bool)> = (0..16).map(|_| (80.0, false)).collect();
+        let low = kit_level_keep_mask(KitLevel::Low, &hits);
+        let medium = kit_level_keep_mask(KitLevel::Medium, &hits);
+        let kept = |mask: &[bool]| mask.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect::<Vec<_>>();
+        let low_kept = kept(&low);
+        let medium_kept = kept(&medium);
+        assert_eq!(low_kept.len(), 4);
+        assert_eq!(medium_kept.len(), 8);
+        assert!(low_kept.iter().any(|&i| i < 8) && low_kept.iter().any(|&i| i >= 8), "{low_kept:?}");
+        assert!(medium_kept.iter().any(|&i| i < 8) && medium_kept.iter().any(|&i| i >= 8), "{medium_kept:?}");
+        assert!(low_kept.windows(2).all(|w| w[1] - w[0] >= 3), "Low hits stay spread out: {low_kept:?}");
     }
 }

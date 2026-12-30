@@ -2,7 +2,7 @@
 
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
 use lg_players::character::{DRUMMERS, Genre};
-use lg_players::drummer::{CYMBAL_CHOICES, PERC_CHOICES, SnareMode, TOM_CHOICES, TempoFeel};
+use lg_players::drummer::{CYMBAL_CHOICES, KitLevel, PERC_CHOICES, SnareMode, TOM_CHOICES, TempoFeel};
 
 use crate::dmd::{self, FIRST_PAD, PAD_KITS, STYLES};
 use crate::glyphs;
@@ -309,31 +309,28 @@ fn match_tab(ui: &mut egui::Ui, panel: Rect, host: &mut dyn DrummerHost) {
             _ => knob(ui, r, name, *value, *origin, &mut |v, host| host.edit(&mut |s| s.params.hihat = v), host),
         }
     }
-    let rows = [("Kick & Snare", 0usize), ("Hi-Hat / Cymbal", 1), ("Percussion", 2)];
+    let rows = [
+        ("Kick & Snare", host.session().params.kick_snare.level),
+        ("Hi-Hat / Cymbal", host.session().params.cymbals.level),
+        ("Percussion", host.session().params.percussion.level),
+    ];
     let rows_top = right.min.y + 220.0;
-    for (i, (name, _)) in rows.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(right.min.x + 8.0, rows_top + i as f32 * 32.0), vec2(right.width() - 16.0, 28.0));
-        let on = match i {
-            0 => host.session().params.kick_snare.enabled,
-            1 => host.session().params.cymbals.enabled,
-            _ => host.session().params.percussion.enabled,
-        };
-        ui.painter().text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, *name, look::regular(13.0), look::text());
-        let tog = Rect::from_min_size(pos2(r.max.x - 64.0, r.min.y + 2.0), vec2(56.0, 24.0));
-        if button(ui, tog, if on { "On" } else { "Off" }) {
+    for (i, (name, level)) in rows.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(right.min.x + 8.0, rows_top + i as f32 * 40.0), vec2(right.width() - 16.0, 36.0));
+        if let Some(next) = kit_level_slider(ui, r, name, *level, &format!("match-{name}")) {
             host.edit(&mut |s| match i {
-                0 => s.params.kick_snare.enabled = !s.params.kick_snare.enabled,
-                1 => s.params.cymbals.enabled = !s.params.cymbals.enabled,
-                _ => s.params.percussion.enabled = !s.params.percussion.enabled,
+                0 => s.params.kick_snare.level = next,
+                1 => s.params.cymbals.level = next,
+                _ => s.params.percussion.level = next,
             });
         }
     }
     let bars = host.session().bars;
-    ui.painter().text(pos2(right.min.x + 8.0, rows_top + 108.0), Align2::LEFT_CENTER, format!("Bars  {bars}"), look::regular(13.0), look::text());
-    if button(ui, Rect::from_min_size(pos2(right.min.x + 90.0, rows_top + 96.0), vec2(28.0, 24.0)), "−") {
+    ui.painter().text(pos2(right.min.x + 8.0, rows_top + 132.0), Align2::LEFT_CENTER, format!("Bars  {bars}"), look::regular(13.0), look::text());
+    if button(ui, Rect::from_min_size(pos2(right.min.x + 90.0, rows_top + 120.0), vec2(28.0, 24.0)), "−") {
         host.edit(&mut |s| s.bars = s.bars.saturating_sub(1).max(BARS_MIN));
     }
-    if button(ui, Rect::from_min_size(pos2(right.min.x + 124.0, rows_top + 96.0), vec2(28.0, 24.0)), "+") {
+    if button(ui, Rect::from_min_size(pos2(right.min.x + 124.0, rows_top + 120.0), vec2(28.0, 24.0)), "+") {
         host.edit(&mut |s| s.bars = (s.bars + 1).min(BARS_MAX));
     }
 }
@@ -635,25 +632,18 @@ fn main_tab(ui: &mut egui::Ui, panel: Rect, host: &mut dyn DrummerHost) {
 
     // Kit sections.
     let rows = [
-        ("Kick & Snare", 0usize),
-        ("Hi-Hat / Cymbal", 1),
-        ("Percussion", 2),
+        ("Kick & Snare", host.session().params.kick_snare.level),
+        ("Hi-Hat / Cymbal", host.session().params.cymbals.level),
+        ("Percussion", host.session().params.percussion.level),
     ];
     let rows_top = pad.max.y.max(pads.max.y) + 8.0;
-    for (i, (name, _)) in rows.iter().enumerate() {
-        let r = Rect::from_min_size(pos2(panel.min.x + 8.0, rows_top + i as f32 * 32.0), vec2(panel.width() - 16.0, 28.0));
-        let on = match i {
-            0 => host.session().params.kick_snare.enabled,
-            1 => host.session().params.cymbals.enabled,
-            _ => host.session().params.percussion.enabled,
-        };
-        ui.painter().text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, *name, look::regular(13.0), look::text());
-        let tog = Rect::from_min_size(pos2(r.max.x - 64.0, r.min.y + 2.0), vec2(56.0, 24.0));
-        if button(ui, tog, if on { "On" } else { "Off" }) {
+    for (i, (name, level)) in rows.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(panel.min.x + 8.0, rows_top + i as f32 * 40.0), vec2(panel.width() - 16.0, 36.0));
+        if let Some(next) = kit_level_slider(ui, r, name, *level, &format!("main-{name}")) {
             host.edit(&mut |s| match i {
-                0 => s.params.kick_snare.enabled = !s.params.kick_snare.enabled,
-                1 => s.params.cymbals.enabled = !s.params.cymbals.enabled,
-                _ => s.params.percussion.enabled = !s.params.percussion.enabled,
+                0 => s.params.kick_snare.level = next,
+                1 => s.params.cymbals.level = next,
+                _ => s.params.percussion.level = next,
             });
         }
     }
@@ -771,7 +761,7 @@ fn pad_lights(map: lg_players::kit::KitMap, pad: Pad, pitch: u8) -> bool {
 fn kit_pads(ui: &mut egui::Ui, panel: Rect, xy: Rect, host: &mut dyn DrummerHost) -> Rect {
     let left = xy.max.x + 24.0;
     let top = panel.min.y + 16.0 + 84.0 + 8.0;
-    let rows_h = 3.0 * 32.0 + 8.0;
+    let rows_h = 3.0 * 40.0 + 8.0;
     let max_w = (panel.max.x - 8.0 - left).max(80.0);
     let max_h = (panel.max.y - rows_h - top).max(40.0);
     let area = Rect::from_min_size(pos2(left, top), vec2(max_w, max_h));
@@ -896,17 +886,19 @@ fn details(ui: &mut egui::Ui, panel: Rect, host: &mut dyn DrummerHost) {
     choice(ui, panel, y, "Percussion", PERC_CHOICES.as_slice(), host.session().params.perc_choice, host, &mut |s, v| s.params.perc_choice = v);
     y += 36.0;
 
-    let toms = host.session().params.toms_on;
-    let crashes = host.session().params.crashes_on;
-    if button(ui, Rect::from_min_size(pos2(panel.min.x + 8.0, y), vec2(100.0, 24.0)), if toms { "Toms On" } else { "Toms Off" }) {
-        host.edit(&mut |s| s.params.toms_on = !s.params.toms_on);
+    let toms_row = Rect::from_min_size(pos2(panel.min.x + 8.0, y), vec2(panel.width() - 16.0, 36.0));
+    if let Some(next) = kit_level_slider(ui, toms_row, "Toms", host.session().params.toms_level, "details-Toms") {
+        host.edit(&mut |s| s.params.toms_level = next);
     }
-    if button(ui, Rect::from_min_size(pos2(panel.min.x + 116.0, y), vec2(120.0, 24.0)), if crashes { "Crashes On" } else { "Crashes Off" }) {
-        host.edit(&mut |s| s.params.crashes_on = !s.params.crashes_on);
+    y += 40.0;
+    let crash_row = Rect::from_min_size(pos2(panel.min.x + 8.0, y), vec2(panel.width() - 16.0, 36.0));
+    if let Some(next) = kit_level_slider(ui, crash_row, "Crashes", host.session().params.crashes_level, "details-Crashes") {
+        host.edit(&mut |s| s.params.crashes_level = next);
     }
+    y += 40.0;
     if host.session().params.character().style.groove == lg_players::character::Groove::Brush {
         let taps = host.session().params.brush_taps;
-        if button(ui, Rect::from_min_size(pos2(panel.min.x + 248.0, y), vec2(120.0, 24.0)), if taps { "Brush Taps" } else { "Brush Sweep" }) {
+        if button(ui, Rect::from_min_size(pos2(panel.min.x + 8.0, y), vec2(120.0, 24.0)), if taps { "Brush Taps" } else { "Brush Sweep" }) {
             host.edit(&mut |s| s.params.brush_taps = !s.params.brush_taps);
         }
     }
@@ -1139,6 +1131,31 @@ fn knob(ui: &mut egui::Ui, r: Rect, name: &str, value: f32, origin: f32, set: &m
     }
 }
 
+fn kit_level_slider(ui: &mut egui::Ui, row: Rect, name: &str, level: KitLevel, id: &str) -> Option<KitLevel> {
+    ui.painter().text(pos2(row.min.x + 8.0, row.min.y + 12.0), Align2::LEFT_CENTER, name, look::regular(13.0), look::text());
+    let track = Rect::from_min_size(pos2(row.min.x + 150.0, row.min.y + 8.0), vec2((row.width() - 230.0).max(90.0), 8.0));
+    let resp = ui.interact(track.expand(8.0), ui.id().with(("kit-level", id)), Sense::click_and_drag());
+    ui.painter().rect_filled(track, 4.0, look::pick(0x3a3a3a, 0xd0d0d4));
+    for (i, stop) in KitLevel::ALL.iter().enumerate() {
+        let x = track.min.x + track.width() * (i as f32 / 3.0);
+        ui.painter().circle_filled(pos2(x, track.center().y), 3.0, look::text_dim());
+        ui.painter().text(pos2(x, row.max.y - 4.0), Align2::CENTER_BOTTOM, stop.name(), look::regular(10.0), look::text_dim());
+    }
+    let t = level as u8 as f32 / 3.0;
+    ui.painter().circle_filled(pos2(track.min.x + t * track.width(), track.center().y), 7.0, YELLOW);
+    ui.painter().text(pos2(row.max.x - 8.0, row.min.y + 12.0), Align2::RIGHT_CENTER, level.name(), look::regular(12.0), look::text());
+    if (resp.dragged() || resp.clicked()) && resp.interact_pointer_pos().is_some() {
+        let x = resp.interact_pointer_pos().unwrap().x;
+        let u = ((x - track.min.x) / track.width()).clamp(0.0, 1.0);
+        let stop = (u * 3.0).round() as u8;
+        let next = KitLevel::from_u8(stop);
+        if next != level {
+            return Some(next);
+        }
+    }
+    None
+}
+
 fn slider(ui: &mut egui::Ui, panel: Rect, y: f32, name: &str, value: f32, lo: f32, hi: f32, host: &mut dyn DrummerHost, set: &mut dyn FnMut(&mut Session, f32)) {
     ui.painter().text(pos2(panel.min.x + 8.0, y + 10.0), Align2::LEFT_CENTER, name, look::regular(12.0), look::text());
     let track = Rect::from_min_size(pos2(panel.min.x + 150.0, y + 6.0), vec2(220.0, 8.0));
@@ -1333,5 +1350,81 @@ mod designer_slider_tests {
         assert!((host.session.dmd.pads[0].tune - before_synth_tune).abs() > 1.0, "Drum Synth Tune {}", host.session.dmd.pads[0].tune);
         click(&ctx, &mut host, slider_pos_at(right, synth_y + 52.0, 0.2));
         assert!((host.session.dmd.pads[0].decay - 1.0).abs() > 0.05, "Drum Synth Decay {}", host.session.dmd.pads[0].decay);
+    }
+
+    fn panel_rect() -> Rect {
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(W, H));
+        let body = Rect::from_min_max(pos2(area.min.x, TITLE_H + BAR_H + RULER_H + REGION_H + 8.0), area.max);
+        Rect::from_min_max(pos2(body.min.x + 8.0, body.min.y + 32.0), pos2(body.max.x - 8.0, body.max.y - 8.0))
+    }
+
+    fn kit_level_stop(row: Rect, stop: u8) -> egui::Pos2 {
+        let track_x = row.min.x + 150.0;
+        let track_w = (row.width() - 230.0).max(90.0);
+        pos2(track_x + track_w * (stop as f32 / 3.0), row.min.y + 12.0)
+    }
+
+    fn click_tab(ctx: &egui::Context, host: &mut TestHost, name: &str) {
+        frame(ctx, host, Vec::new());
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(W, H));
+        let body_y = TITLE_H + BAR_H + RULER_H + REGION_H + 8.0;
+        let mut tab_x = area.min.x + 12.0;
+        for tab in ["Main", "Details", "Manual", "Match", "Designer"] {
+            let w = if tab == "Designer" { 84.0 } else { 72.0 };
+            if tab == name {
+                click(ctx, host, pos2(tab_x + w * 0.5, body_y + 12.0));
+                frame(ctx, host, Vec::new());
+                return;
+            }
+            tab_x += w + 6.0;
+        }
+    }
+
+    #[test]
+    fn kit_level_sliders_update_the_session() {
+        let ctx = egui::Context::default();
+        look::apply_style(&ctx, true);
+        let mut host = TestHost { session: Session::default() };
+        frame(&ctx, &mut host, Vec::new());
+        frame(&ctx, &mut host, Vec::new());
+
+        let panel = panel_rect();
+        let pad_bottom = panel.min.y + 8.0 + 220.0;
+        let pads_top = panel.min.y + 16.0 + 84.0 + 8.0;
+        let rows_h = 3.0 * 40.0 + 8.0;
+        let pads_bottom = pads_top + (panel.max.y - rows_h - pads_top).max(40.0);
+        let rows_top = pad_bottom.max(pads_bottom) + 8.0;
+        let main_row = |i: usize| Rect::from_min_size(pos2(panel.min.x + 8.0, rows_top + i as f32 * 40.0), vec2(panel.width() - 16.0, 36.0));
+
+        click(&ctx, &mut host, kit_level_stop(main_row(0), 1));
+        assert_eq!(host.session.params.kick_snare.level, KitLevel::Low, "Main Kick & Snare");
+        click(&ctx, &mut host, kit_level_stop(main_row(1), 0));
+        assert_eq!(host.session.params.cymbals.level, KitLevel::Off, "Main Hi-Hat / Cymbal");
+        click(&ctx, &mut host, kit_level_stop(main_row(2), 3));
+        assert_eq!(host.session.params.percussion.level, KitLevel::High, "Main Percussion");
+        click(&ctx, &mut host, kit_level_stop(main_row(0), 2));
+        assert_eq!(host.session.params.kick_snare.level, KitLevel::Medium, "Main Kick Medium");
+
+        click_tab(&ctx, &mut host, "Match");
+        let right = Rect::from_min_max(pos2(panel.min.x + 520.0 + 12.0, panel.min.y), panel.max);
+        let match_row = |i: usize| Rect::from_min_size(pos2(right.min.x + 8.0, right.min.y + 220.0 + i as f32 * 40.0), vec2(right.width() - 16.0, 36.0));
+        click(&ctx, &mut host, kit_level_stop(match_row(0), 0));
+        assert_eq!(host.session.params.kick_snare.level, KitLevel::Off, "Match Kick & Snare");
+        click(&ctx, &mut host, kit_level_stop(match_row(1), 2));
+        assert_eq!(host.session.params.cymbals.level, KitLevel::Medium, "Match Hi-Hat / Cymbal");
+        click(&ctx, &mut host, kit_level_stop(match_row(2), 1));
+        assert_eq!(host.session.params.percussion.level, KitLevel::Low, "Match Percussion");
+
+        click_tab(&ctx, &mut host, "Details");
+        let mut y = panel.min.y + 8.0;
+        y += 36.0 + 36.0 + 44.0 + 36.0 + 32.0 + 32.0 + 36.0;
+        let toms = Rect::from_min_size(pos2(panel.min.x + 8.0, y), vec2(panel.width() - 16.0, 36.0));
+        click(&ctx, &mut host, kit_level_stop(toms, 0));
+        assert_eq!(host.session.params.toms_level, KitLevel::Off, "Details Toms");
+        let crashes = Rect::from_min_size(pos2(panel.min.x + 8.0, y + 40.0), vec2(panel.width() - 16.0, 36.0));
+        click(&ctx, &mut host, kit_level_stop(crashes, 1));
+        assert_eq!(host.session.params.crashes_level, KitLevel::Low, "Details Crashes");
+        click(&ctx, &mut host, kit_level_stop(toms, 3));
+        assert_eq!(host.session.params.toms_level, KitLevel::High, "Details Toms High");
     }
 }
