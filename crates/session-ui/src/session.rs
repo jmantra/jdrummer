@@ -261,8 +261,8 @@ impl Session {
     }
 
     /// After pad one-shots are written, play the loaded kit through Drum Machine Designer.
-    pub fn finish_designer_load(&mut self, source: &str, paths: &[String; crate::dmd::PADS]) {
-        self.dmd.load_kit(source, paths);
+    pub fn finish_designer_load(&mut self, source: &str, paths: &[String; crate::dmd::PADS], names: &[String; crate::dmd::PADS]) {
+        self.dmd.load_kit_named(source, paths, names);
         if !self.kit_key().starts_with("dmd:") {
             self.kit = Some("dmd:0".into());
         }
@@ -670,7 +670,8 @@ mod tests {
         assert_eq!(s.kit_key(), "synth:0");
 
         let paths = std::array::from_fn(|i| format!("/tmp/kit-synth-0-{}.wav", 36 + i));
-        s.finish_designer_load("synth:0", &paths);
+        let names = std::array::from_fn(|i| crate::dmd::gm_drum_name(36 + i as u8).to_string());
+        s.finish_designer_load("synth:0", &paths, &names);
         assert_eq!(s.kit_key(), "dmd:0");
         assert_eq!(s.dmd.source.as_deref(), Some("synth:0"));
         assert_eq!(s.designer_kit_id(), "synth:0");
@@ -697,7 +698,8 @@ mod tests {
     fn loaded_style_clears_rendered_samples() {
         let mut s = Session::default();
         let paths = std::array::from_fn(|i| format!("/tmp/kit-{i}.wav"));
-        s.finish_designer_load("sf2:Standard.sf2:128:0", &paths);
+        let names = std::array::from_fn(|i| crate::dmd::gm_drum_name(36 + i as u8).to_string());
+        s.finish_designer_load("sf2:Standard.sf2:128:0", &paths, &names);
         s.choose_kit("dmd:1");
         assert_eq!(s.kit_key(), "dmd:1");
         assert!(s.dmd.source.is_none());

@@ -109,11 +109,17 @@ impl DmdDoc {
 
     /// Put a rendered kit on the pads and play it through Drum Machine Designer.
     pub fn load_kit(&mut self, source: &str, paths: &[String; PADS]) {
+        let names = std::array::from_fn(|i| piece_name(FIRST_PAD + i as u8).to_string());
+        self.load_kit_named(source, paths, &names);
+    }
+
+    /// Put a rendered kit on the pads, naming each pad from the sound that pad plays.
+    pub fn load_kit_named(&mut self, source: &str, paths: &[String; PADS], names: &[String; PADS]) {
         self.source = Some(source.to_string());
         for (i, path) in paths.iter().enumerate() {
             self.pads[i].sample = Some(path.clone());
             self.pads[i].kit_sample = Some(path.clone());
-            self.pads[i].name = piece_name(FIRST_PAD + i as u8).to_string();
+            self.pads[i].name = if names[i].is_empty() { "Empty".into() } else { names[i].clone() };
         }
         self.touch();
     }
@@ -325,6 +331,107 @@ pub fn piece_name(src: u8) -> &'static str {
     }
 }
 
+/// General MIDI drum name for a note, used when a kit has no sample name of its own.
+pub fn gm_drum_name(note: u8) -> &'static str {
+    match note {
+        35 | 36 => "Kick",
+        37 => "Rim",
+        38 | 40 => "Snare",
+        39 => "Clap",
+        41 | 43 | 45 | 47 | 48 | 50 => "Tom",
+        42 | 44 | 46 => "Hi-Hat",
+        49 | 57 => "Crash",
+        51 | 59 => "Ride",
+        52 => "China",
+        53 => "Ride Bell",
+        54 => "Tambourine",
+        55 => "Splash",
+        56 => "Cowbell",
+        60 | 61 => "Bongo",
+        62 | 63 | 64 => "Conga",
+        _ => "Perc",
+    }
+}
+
+/// Readable pad label from a SoundFont sample or instrument name.
+pub fn clean_pad_name(raw: &str) -> String {
+    let mut s = raw.trim().trim_end_matches(".wav").trim_end_matches(".flac").to_string();
+    if let Some((head, rest)) = s.split_once('-') {
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
+            s = rest.to_string();
+        }
+    }
+    if let Some((stem, tail)) = s.rsplit_once('-') {
+        if tail.chars().all(|c| c.is_ascii_digit()) {
+            s = stem.to_string();
+        }
+    }
+    let s = s.replace('_', " ");
+    let mut out = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    for (i, c) in chars.iter().copied().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit()) {
+            out.push(' ');
+        }
+        if c == '-' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { "Empty".into() } else { out }
+}
+
+/// Drum family used to check that a pad label matches the sound it plays.
+pub fn sound_family(name: &str) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if n.is_empty() || n == "empty" || n.contains("dead air") {
+        return "empty";
+    }
+    const KEYS: &[(&str, &str)] = &[
+        ("floor tom", "tom"),
+        ("floortom", "tom"),
+        ("floor edge", "tom"),
+        ("flooredge", "tom"),
+        ("tom", "tom"),
+        ("hi-hat", "hat"),
+        ("hihat", "hat"),
+        ("hat", "hat"),
+        ("hhcl", "hat"),
+        ("hhpd", "hat"),
+        ("hhop", "hat"),
+        ("crash", "cymbal"),
+        ("splash", "cymbal"),
+        ("china", "cymbal"),
+        ("cymbal", "cymbal"),
+        ("ride", "ride"),
+        ("kick", "kick"),
+        ("cajonthump", "kick"),
+        ("cajon thump", "kick"),
+        ("snare", "snare"),
+        ("sidestick", "snare"),
+        ("side stick", "snare"),
+        ("stickclick", "snare"),
+        ("stick click", "snare"),
+        ("rim", "snare"),
+        ("clap", "clap"),
+        ("conga", "conga"),
+        ("bongo", "bongo"),
+        ("cowbell", "perc"),
+        ("tambourine", "perc"),
+        ("shaker", "perc"),
+        ("maraca", "perc"),
+        ("clave", "perc"),
+    ];
+    for (needle, family) in KEYS {
+        if n.contains(needle) {
+            return family;
+        }
+    }
+    "perc"
+}
+
 fn default_pad(style: u8, note: u8) -> DmdPad {
     let kit = match style {
         1 => 4,
@@ -381,4 +488,30 @@ fn style0(note: u8) -> Option<(u8, u8, f32)> {
         62 => (6, 82, 0.0),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_drum_machine_pad_names_follow_the_played_source() {
+        let doc = DmdDoc::from_style(0);
+        assert!(doc.pad_name(36).starts_with("Kick"), "{}", doc.pad_name(36));
+        assert!(doc.pad_name(43).starts_with("Tom"), "{}", doc.pad_name(43));
+        assert!(doc.pad_name(48).starts_with("Kick"), "pad 48 plays Kick 1, got {}", doc.pad_name(48));
+        assert!(doc.pad_name(50).starts_with("Rim"), "pad 50 plays Rim 2, got {}", doc.pad_name(50));
+        assert_eq!(sound_family(&doc.pad_name(48)), "kick");
+        assert_ne!(sound_family(&doc.pad_name(48)), "tom");
+    }
+
+    #[test]
+    fn cleaned_avl_sample_names_keep_the_real_drum() {
+        assert_eq!(clean_pad_name("48-HatSwish-01"), "Hat Swish");
+        assert_eq!(clean_pad_name("50-Crash1Choke-01"), "Crash1 Choke");
+        assert_eq!(sound_family("Hat Swish"), "hat");
+        assert_eq!(sound_family("Crash1 Choke"), "cymbal");
+        assert_eq!(sound_family("Floor Tom"), "tom");
+        assert_ne!(sound_family("Hat Swish"), "tom");
+    }
 }

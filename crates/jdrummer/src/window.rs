@@ -151,12 +151,13 @@ impl Window {
         match rx.try_recv() {
             Ok(Ok((source, pads))) => {
                 let paths = std::array::from_fn(|i| pads[i].path.clone());
+                let names = std::array::from_fn(|i| pads[i].name.clone());
                 for (i, pad) in pads.iter().enumerate() {
                     self.shared.set_dmd_audio(i, Some(Arc::new(pad.audio.clone())));
                 }
                 {
                     let mut doc = self.shared.doc.lock().unwrap();
-                    doc.finish_designer_load(&source, &paths);
+                    doc.finish_designer_load(&source, &paths, &names);
                 }
                 self.designer_status.clear();
                 self.designer_loading = None;

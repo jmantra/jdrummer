@@ -1165,6 +1165,11 @@ impl Sampler {
     pub fn zones(&self) -> &[Zone] {
         &self.sh.zones
     }
+    /// Keep only the zones a Designer pad should play for `note`.
+    pub fn keep_pad_note(&mut self, note: u8) {
+        let zones = isolate_pad_zones(&self.sh.zones, note);
+        self.set_zones(zones);
+    }
     /// Where the sounding voices are: (zone index, frame), the newest last.
     pub fn play_positions(&self) -> Vec<(usize, f64)> {
         self.poly.voices.iter().filter(|v| v.on).map(|v| (v.zone, v.pos)).collect()
@@ -2381,6 +2386,56 @@ pub fn parse_sfz(text: &str, base: &Path) -> std::io::Result<Vec<Zone>> {
 
 // ---------------------------------------------------------------------------------------------
 // SoundFont 2
+
+/// Sample names for MIDI notes 0-127 in one SoundFont preset. Prefers zones whose root key is
+/// that note, so a drum mapped across 0-127 still names the pad from its own sample.
+pub fn sf2_note_names(path: &Path, bank: i32, program: i32) -> std::io::Result<[String; 128]> {
+    let sf = open_sf2(path)?;
+    let preset = sf
+        .get_presets()
+        .iter()
+        .find(|p| p.get_bank_number() == bank && p.get_patch_number() == program)
+        .or_else(|| sf.get_presets().first())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "SoundFont has no presets"))?;
+    let headers = sf.get_sample_headers();
+    let mut rooted: [Vec<String>; 128] = std::array::from_fn(|_| Vec::new());
+    let mut keyed: [Vec<String>; 128] = std::array::from_fn(|_| Vec::new());
+    for pr in preset.get_regions() {
+        let inst = &sf.get_instruments()[pr.get_instrument_id()];
+        for ir in inst.get_regions() {
+            let lokey = ir.get_key_range_start().max(pr.get_key_range_start()).clamp(0, 127) as u8;
+            let hikey = ir.get_key_range_end().min(pr.get_key_range_end()).clamp(0, 127) as u8;
+            if lokey > hikey {
+                continue;
+            }
+            let sid = ir.get_sample_id().min(headers.len().saturating_sub(1));
+            let name = headers[sid].get_name().to_string();
+            if name.is_empty() || name == "EOS" {
+                continue;
+            }
+            let root = ir.get_root_key().clamp(0, 127) as u8;
+            for note in lokey..=hikey {
+                keyed[note as usize].push(name.clone());
+                if root == note {
+                    rooted[note as usize].push(name.clone());
+                }
+            }
+        }
+    }
+    Ok(std::array::from_fn(|n| {
+        rooted[n].first().cloned().or_else(|| keyed[n].first().cloned()).unwrap_or_default()
+    }))
+}
+
+/// Zones a Designer pad should play: the drum whose root key is that pad, or every zone on
+/// the key when the kit has no rooted drum for it.
+pub fn isolate_pad_zones(zones: &[Zone], note: u8) -> Vec<Zone> {
+    let rooted: Vec<Zone> = zones.iter().filter(|z| z.root == note && note >= z.lokey && note <= z.hikey).cloned().collect();
+    if !rooted.is_empty() {
+        return rooted;
+    }
+    zones.iter().filter(|z| note >= z.lokey && note <= z.hikey).cloned().collect()
+}
 
 /// Lists a SoundFont's presets: (bank, program, name).
 pub fn sf2_presets(path: &Path) -> std::io::Result<Vec<(i32, i32, String)>> {

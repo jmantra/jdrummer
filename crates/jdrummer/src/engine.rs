@@ -64,22 +64,55 @@ impl Kit {
 pub struct RenderedPad {
     pub path: String,
     pub audio: Audio,
+    pub name: String,
+}
+
+/// Names for the 48 Designer pads of `key`, taken from the sound that pad note plays.
+pub fn kit_pad_names(key: &str) -> [String; PADS] {
+    std::array::from_fn(|k| pad_sound_name(key, session_ui::dmd::FIRST_PAD + k as u8))
+}
+
+fn pad_sound_name(key: &str, note: u8) -> String {
+    if key.starts_with("sf2:") {
+        if let Some((path, bank, program)) = soundfonts::resolve(key) {
+            if let Ok(names) = lg_synth::sampler::sf2_note_names(&path, bank, program) {
+                let raw = names[note as usize].as_str();
+                if raw.is_empty() {
+                    return "Empty".into();
+                }
+                return session_ui::dmd::clean_pad_name(raw);
+            }
+        }
+    }
+    if key.starts_with("dmd:") {
+        return session_ui::dmd::piece_name(note).to_string();
+    }
+    session_ui::dmd::gm_drum_name(note).to_string()
+}
+
+fn isolate_designer_pad(kit: &mut Kit, note: u8) {
+    match kit {
+        Kit::SoundFont(s) => s.keep_pad_note(note),
+        Kit::Sampled(_) | Kit::Synth(_) | Kit::Machine(_) => {}
+    }
 }
 
 /// Play each Designer pad note on `key` and write a one-shot WAV for it.
 pub fn render_kit_pads(key: &str, rate: f32) -> Result<[RenderedPad; PADS], String> {
-    let mut kit = open_kit(key, rate);
     let dir = crate::pads::pads_dir().ok_or_else(|| "no Pads folder".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let names = kit_pad_names(key);
     let mut pads: [Option<RenderedPad>; PADS] = std::array::from_fn(|_| None);
     for k in 0..PADS {
         let note = session_ui::dmd::FIRST_PAD + k as u8;
+        let mut kit = open_kit(key, rate);
+        isolate_designer_pad(&mut kit, note);
         kit.reset();
         let (left, right) = render_hit(&mut kit, note, rate);
         let path = dir.join(crate::pads::kit_hit_name(key, note));
         lg_synth::wav::write_wav_24(&path, rate.round() as u32, &left, &right).map_err(|e| e.to_string())?;
         let audio = crate::pads::decode(&path)?;
-        pads[k] = Some(RenderedPad { path: path.display().to_string(), audio });
+        pads[k] = Some(RenderedPad { path: path.display().to_string(), audio, name: names[k].clone() });
     }
     Ok(pads.map(|p| p.expect("rendered pad")))
 }
@@ -738,7 +771,8 @@ mod tests {
         {
             let mut doc = shared.doc.lock().unwrap();
             let paths = std::array::from_fn(|i| pads[i].path.clone());
-            doc.finish_designer_load("synth:0", &paths);
+            let names = std::array::from_fn(|i| pads[i].name.clone());
+            doc.finish_designer_load("synth:0", &paths, &names);
         }
         shared.set_dmd_audio(0, Some(Arc::new(kick.audio.clone())));
         let mut engine = Engine::new(shared.clone());
@@ -915,5 +949,86 @@ mod tests {
         assert_changes("Sample Pan", &base, &play_designer(Some(&path), 36, n, |d| d.pads[0].pan = 1.0));
         assert_changes("Sample Decay", &base, &play_designer(Some(&path), 36, n, |d| d.pads[0].decay = 0.2));
         assert_changes("Sample Exclusive", &exclusive_pair(Some(&path), 0), &exclusive_pair(Some(&path), 1));
+    }
+
+    fn assert_pad_labels_match_kit(key: &str) {
+        let names = kit_pad_names(key);
+        let paths = std::array::from_fn(|i| format!("/tmp/{key}-{i}.wav"));
+        let mut doc = session_ui::dmd::DmdDoc::default();
+        doc.load_kit_named(key, &paths, &names);
+        for k in 0..PADS {
+            let note = session_ui::dmd::FIRST_PAD + k as u8;
+            let label = doc.pad_name(note);
+            let sound = if key.starts_with("sf2:") {
+                let (path, bank, program) = soundfonts::resolve(key).unwrap_or_else(|| panic!("missing {key}"));
+                let raw = lg_synth::sampler::sf2_note_names(&path, bank, program).expect("sf2 names");
+                if raw[note as usize].is_empty() {
+                    "Empty".into()
+                } else {
+                    session_ui::dmd::clean_pad_name(&raw[note as usize])
+                }
+            } else {
+                session_ui::dmd::gm_drum_name(note).to_string()
+            };
+            assert_eq!(
+                session_ui::dmd::sound_family(&label),
+                session_ui::dmd::sound_family(&sound),
+                "{key} pad {note} labeled {label:?} but plays {sound:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn designer_pad_labels_match_every_kit_sound() {
+        for kit in session_ui::session::KITS {
+            if kit.id.starts_with("dmd:") {
+                continue;
+            }
+            assert_pad_labels_match_kit(kit.id);
+        }
+        let fonts = soundfonts::kits();
+        assert!(!fonts.is_empty(), "Soundfonts folder should be found");
+        for kit in fonts {
+            assert_pad_labels_match_kit(&kit.id);
+        }
+    }
+
+    #[test]
+    fn avl_tom_pads_are_not_labeled_as_the_wrong_drums() {
+        for key in [
+            "sf2:AVL Black Pearl.sf2:0:0",
+            "sf2:AVL_Blonde_Bop.sf2:0:0",
+            "sf2:AVL_Red_Zeppelin.sf2:0:0",
+        ] {
+            let names = kit_pad_names(key);
+            for note in [41u8, 43, 45, 47] {
+                let name = &names[(note - 36) as usize];
+                assert_eq!(session_ui::dmd::sound_family(name), "tom", "{key} pad {note} {name}");
+            }
+            for note in [48u8, 50] {
+                let name = &names[(note - 36) as usize];
+                let family = session_ui::dmd::sound_family(name);
+                assert_ne!(family, "tom", "{key} pad {note} still labeled as a tom ({name})");
+                assert!(family == "hat" || family == "cymbal", "{key} pad {note} {name} family {family}");
+            }
+        }
+        let holiday = kit_pad_names("sf2:AVL Buskmans_Holiday.sf2:0:0");
+        assert_eq!(session_ui::dmd::sound_family(&holiday[5]), "conga", "{}", holiday[5]);
+        let standard = kit_pad_names("sf2:Standard.sf2:120:0");
+        assert_eq!(session_ui::dmd::sound_family(&standard[12]), "tom", "{}", standard[12]);
+        let muldjord = soundfonts::kits().into_iter().find(|k| k.file == "muljord.sf2").expect("muljord");
+        let names = kit_pad_names(&muldjord.id);
+        assert_eq!(session_ui::dmd::sound_family(&names[12]), "tom", "{}", names[12]);
+    }
+
+    #[test]
+    fn avl_designer_tom_and_hat_pads_are_audible() {
+        let pads = render_kit_pads("sf2:AVL Black Pearl.sf2:0:0", 48000.0).expect("avl pads");
+        assert_eq!(session_ui::dmd::sound_family(&pads[5].name), "tom", "{}", pads[5].name);
+        assert_eq!(session_ui::dmd::sound_family(&pads[12].name), "hat", "{}", pads[12].name);
+        for i in [5usize, 12, 14] {
+            let peak = pads[i].audio.channels.iter().flatten().fold(0.0f32, |a, x| a.max(x.abs()));
+            assert!(peak > 0.01, "AVL pad {} peak {peak} name {}", 36 + i, pads[i].name);
+        }
     }
 }
