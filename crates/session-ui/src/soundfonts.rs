@@ -28,14 +28,22 @@ static TEST_USER: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[cfg(test)]
 pub static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// Remember a plug-in or app path so `Soundfonts` beside it can be found.
+fn push_near(dirs: &mut Vec<PathBuf>, dir: &Path) {
+    dirs.push(dir.join("Soundfonts"));
+    dirs.push(dir.join("Contents/Resources/Soundfonts"));
+    dirs.push(dir.join("Contents/Resources/soundfonts"));
+    dirs.push(dir.join("Resources/Soundfonts"));
+    dirs.push(dir.join("Resources/soundfonts"));
+    dirs.push(dir.to_path_buf());
+}
+
+/// Remember a plug-in or app path so `Soundfonts` beside it, or inside a bundle, can be found.
 pub fn consider_near(path: &Path) {
-    let mut dir = if path.is_file() { path.parent().map(Path::to_path_buf) } else { Some(path.to_path_buf()) };
+    let mut dir = if path.is_dir() { Some(path.to_path_buf()) } else { path.parent().map(Path::to_path_buf) };
     let mut extras = EXTRA.lock().unwrap_or_else(|e| e.into_inner());
     for _ in 0..6 {
         let Some(d) = dir else { break };
-        extras.push(d.join("Soundfonts"));
-        extras.push(d.clone());
+        push_near(&mut extras, &d);
         dir = d.parent().map(Path::to_path_buf);
     }
     extras.sort();
@@ -55,6 +63,14 @@ fn valid(dir: &Path) -> bool {
 }
 
 fn data_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        if let Some(d) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(d));
+        }
+        return std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join("AppData/Local"));
+    }
     if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(d));
     }
@@ -96,7 +112,7 @@ fn candidate_dirs() -> Vec<PathBuf> {
         let mut d = Some(exe);
         for _ in 0..6 {
             let Some(cur) = d else { break };
-            dirs.push(cur.join("Soundfonts"));
+            push_near(&mut dirs, &cur);
             d = cur.parent().map(Path::to_path_buf);
         }
     }
@@ -333,6 +349,12 @@ pub fn set_test_roots(roots: Option<Vec<PathBuf>>, user: Option<PathBuf>) {
 }
 
 #[cfg(test)]
+fn clear_near() {
+    EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    invalidate_cache();
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
@@ -437,5 +459,53 @@ mod tests {
         assert_eq!((bank, program), (120, 0));
         set_test_roots(None, None);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bundle_resources_are_found_from_the_plugin_binary() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_near();
+        let tmp = std::env::temp_dir().join(format!("jdrummer-bundle-{}", std::process::id()));
+        let plugin = tmp.join("Something.vst3/Contents/x86_64-linux/jdrummer.so");
+        let fonts = tmp.join("Something.vst3/Contents/Resources/Soundfonts");
+        let user = tmp.join("user");
+        std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&fonts).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(&plugin, []).unwrap();
+        std::fs::copy(bundled().join("Standard.sf2"), fonts.join("Bundle Kit.sf2")).unwrap();
+        std::fs::copy(bundled().join("Standard.sf2"), user.join("Custom Kit.sf2")).unwrap();
+        set_test_roots(None, Some(user.clone()));
+        consider_near(&plugin);
+        let kits = kits();
+        assert!(kits.iter().any(|k| k.file == "Bundle Kit.sf2"), "bundled kit should be found from the plug-in path");
+        assert!(kits.iter().any(|k| k.file == "Custom Kit.sf2"), "user-folder kit should appear beside the bundled kits");
+        let (path, _, _) = resolve("sf2:Bundle Kit.sf2:120:0").expect("bundle kit path");
+        assert_eq!(path, fonts.join("Bundle Kit.sf2"));
+        let (path, _, _) = resolve("sf2:Custom Kit.sf2:120:0").expect("custom kit path");
+        assert_eq!(path, user.join("Custom Kit.sf2"));
+        set_test_roots(None, None);
+        clear_near();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn user_dir_uses_the_platform_data_folder() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_test_roots(None, None);
+        let dir = user_dir().expect("user Soundfonts folder");
+        assert!(dir.ends_with("jdrummer/Soundfonts") || dir.ends_with("jdrummer\\Soundfonts"));
+        if cfg!(windows) {
+            let local = std::env::var_os("LOCALAPPDATA").or_else(|| {
+                std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("AppData/Local").into_os_string())
+            });
+            if let Some(local) = local {
+                assert!(dir.starts_with(PathBuf::from(local)));
+            }
+        } else if cfg!(target_os = "macos") {
+            assert!(dir.to_string_lossy().contains("Library/Application Support/jdrummer/Soundfonts"));
+        } else if std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).is_none() {
+            assert!(dir.to_string_lossy().contains(".local/share/jdrummer/Soundfonts"));
+        }
     }
 }

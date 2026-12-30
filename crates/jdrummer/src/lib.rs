@@ -24,6 +24,16 @@ pub struct Jdrummer {
 }
 
 pub(crate) fn remember_soundfonts() {
+    if let Some(path) = plugin_module_path() {
+        session_ui::soundfonts::consider_near(&path);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        session_ui::soundfonts::consider_near(&exe);
+    }
+}
+
+/// Path of this plug-in library, not the host executable.
+fn plugin_module_path() -> Option<std::path::PathBuf> {
     #[cfg(unix)]
     {
         let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
@@ -31,13 +41,38 @@ pub(crate) fn remember_soundfonts() {
         if unsafe { libc::dladdr(addr, &mut info) } != 0 && !info.dli_fname.is_null() {
             let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) };
             if let Ok(s) = path.to_str() {
-                session_ui::soundfonts::consider_near(std::path::Path::new(s));
+                return Some(std::path::PathBuf::from(s));
             }
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        session_ui::soundfonts::consider_near(&exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+        const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x0000_0004;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut core::ffi::c_void) -> i32;
+            fn GetModuleFileNameW(module: *mut core::ffi::c_void, buf: *mut u16, size: u32) -> u32;
+        }
+        let mut module = std::ptr::null_mut();
+        let addr = remember_soundfonts as *const () as *const u16;
+        let ok = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr,
+                &mut module,
+            )
+        };
+        if ok != 0 && !module.is_null() {
+            let mut buf = vec![0u16; 32768];
+            let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) };
+            if n > 0 && (n as usize) < buf.len() {
+                return Some(std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n as usize])));
+            }
+        }
     }
+    None
 }
 
 impl Default for Jdrummer {

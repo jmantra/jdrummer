@@ -31,6 +31,12 @@ A Linux package built here needs glibc 2.39 or newer. Windows and Mac are not bu
 Sampled kits read the library Studio already installed (`~/.local/share/bramble-studio/sounds`, or
 `BRAMBLE_SOUNDS`). Without it, acoustic characters play the synthesized kit.
 
+The packaged VST3 carries its SF2 kits in `Contents/Resources/Soundfonts`. A bare CLAP or the
+standalone app looks for a `Soundfonts` folder beside it. Kits you add later go in the user folder,
+which the plug-in creates on first load: `~/.local/share/jdrummer/Soundfonts` on Linux,
+`~/Library/Application Support/jdrummer/Soundfonts` on macOS, and
+`%LOCALAPPDATA%\jdrummer\Soundfonts` on Windows.
+
 ## Test
 
 ```

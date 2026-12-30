@@ -24,12 +24,24 @@ cp crates/session-ui/data/soundfonts-licences.txt "$OUT/licences/soundfonts.txt"
 cp crates/jdrummer/libs/minibpm/COPYING "$OUT/licences/minibpm.txt"
 cp -a Grooves "$OUT/Grooves"
 cp -a Soundfonts "$OUT/Soundfonts"
+copy_bundle_soundfonts() {
+  mkdir -p "$1/Contents/Resources/Soundfonts"
+  cp -a Soundfonts/. "$1/Contents/Resources/Soundfonts/"
+}
 cat > "$OUT/README.txt" <<EOF
 jdrummer $VERSION
 Vendor: jmantra and Bramble Apps
 
 Linux: copy jdrummer.clap to ~/.clap and jdrummer.vst3 to ~/.vst3.
-The app is the jdrummer file in this folder.
+Keep the Soundfonts folder beside jdrummer.clap. The VST3 already holds
+its kits in jdrummer.vst3/Contents/Resources/Soundfonts.
+The app is the jdrummer file in this folder. Keep Soundfonts beside it.
+
+Windows: copy jdrummer.clap and a Soundfonts folder beside it, and copy
+jdrummer.vst3 with its Contents/Resources/Soundfonts folder intact.
+
+macOS: copy jdrummer.vst3, jdrummer.clap and jdrummer.app. Each bundle
+already holds its kits in Contents/Resources/Soundfonts.
 
 Sampled kits read the library Echoes Pro Studio installed
 (~/.local/share/bramble-studio/sounds, or BRAMBLE_SOUNDS). Without it, acoustic
@@ -37,12 +49,16 @@ characters play the synthesized kit. Set BRAMBLE_SOUNDS=off to force that.
 
 The Grooves folder is the MIDI library. The plug-in already embeds those files.
 
-The Soundfonts folder holds the SF2 drum kits. Keep it beside the app or
-plug-in, or set JDRUMMER_SOUNDFONTS to that folder.
+The shipped SF2 kits live in the VST3 bundle, and beside a bare CLAP or
+the standalone app. JDRUMMER_SOUNDFONTS can point at another folder.
 
-To add your own kits, copy .sf2 files into
-~/.local/share/jdrummer/Soundfonts, or use Open SoundFont in the
-Kit browser. A file with several presets lists its drum banks only.
+To add your own kits, use Open SoundFont in the Kit browser, or copy
+.sf2 files into:
+  Linux: ~/.local/share/jdrummer/Soundfonts
+  macOS: ~/Library/Application Support/jdrummer/Soundfonts
+  Windows: %LOCALAPPDATA%\\jdrummer\\Soundfonts
+The plug-in creates that folder on first load. A file with several
+presets lists its drum banks only.
 
 A Linux build needs glibc 2.39 or newer. Windows and Mac are not built on the
 machine this package came from.
@@ -75,6 +91,7 @@ case "$SYS" in
   linux-*)
     mkdir -p "$OUT/jdrummer.vst3/Contents/x86_64-linux"
     install -m755 "$BIN/libjdrummer.so" "$OUT/jdrummer.vst3/Contents/x86_64-linux/jdrummer.so"
+    copy_bundle_soundfonts "$OUT/jdrummer.vst3"
     install -m755 "$BIN/libjdrummer.so" "$OUT/jdrummer.clap"
     install -m755 "$BIN/jdrummer" "$OUT/jdrummer"
     strip --strip-unneeded "$OUT/jdrummer.vst3/Contents/x86_64-linux/jdrummer.so" "$OUT/jdrummer.clap" "$OUT/jdrummer"
@@ -83,6 +100,7 @@ case "$SYS" in
   windows-*)
     mkdir -p "$OUT/jdrummer.vst3/Contents/x86_64-win"
     cp "$BIN/jdrummer.dll" "$OUT/jdrummer.vst3/Contents/x86_64-win/jdrummer.vst3"
+    copy_bundle_soundfonts "$OUT/jdrummer.vst3"
     cp "$BIN/jdrummer.dll" "$OUT/jdrummer.clap"
     cp "$BIN/jdrummer.exe" "$OUT/jdrummer.exe"
     (cd dist && 7z a -tzip -bso0 "jdrummer-$SYS.zip" "jdrummer-$SYS")
@@ -92,11 +110,13 @@ case "$SYS" in
       mkdir -p "$OUT/jdrummer.$kind/Contents/MacOS"
       install -m755 "$BIN/libjdrummer.dylib" "$OUT/jdrummer.$kind/Contents/MacOS/jdrummer"
       strip -x "$OUT/jdrummer.$kind/Contents/MacOS/jdrummer"
+      copy_bundle_soundfonts "$OUT/jdrummer.$kind"
       mac_bundle "$OUT/jdrummer.$kind" "jdrummer" BNDL
     done
     mkdir -p "$OUT/jdrummer.app/Contents/MacOS"
     install -m755 "$BIN/jdrummer" "$OUT/jdrummer.app/Contents/MacOS/jdrummer"
     strip "$OUT/jdrummer.app/Contents/MacOS/jdrummer"
+    copy_bundle_soundfonts "$OUT/jdrummer.app"
     mac_bundle "$OUT/jdrummer.app" "jdrummer" APPL
     (cd dist && ditto -c -k --keepParent "jdrummer-$SYS" "jdrummer-$SYS.zip")
     ;;

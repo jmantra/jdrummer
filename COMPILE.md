@@ -72,6 +72,8 @@ New-Item -ItemType Directory -Force -Path dist\jdrummer-windows-x86_64\jdrummer.
 Copy-Item target\release\jdrummer.dll dist\jdrummer-windows-x86_64\jdrummer.vst3\Contents\x86_64-win\jdrummer.vst3
 Copy-Item target\release\jdrummer.dll dist\jdrummer-windows-x86_64\jdrummer.clap
 Copy-Item target\release\jdrummer.exe dist\jdrummer-windows-x86_64\jdrummer.exe
+New-Item -ItemType Directory -Force -Path dist\jdrummer-windows-x86_64\jdrummer.vst3\Contents\Resources\Soundfonts | Out-Null
+Copy-Item -Recurse Soundfonts\* dist\jdrummer-windows-x86_64\jdrummer.vst3\Contents\Resources\Soundfonts
 Copy-Item -Recurse Soundfonts dist\jdrummer-windows-x86_64\Soundfonts
 Copy-Item -Recurse Grooves dist\jdrummer-windows-x86_64\Grooves
 ```
@@ -93,7 +95,7 @@ Copy the bundles to the folders hosts scan:
 | CLAP | `%LOCALAPPDATA%\Programs\Common\CLAP\jdrummer.clap` | `%COMMONPROGRAMFILES%\CLAP\jdrummer.clap` |
 | VST3 | `%LOCALAPPDATA%\Programs\Common\VST3\jdrummer.vst3` | `%COMMONPROGRAMFILES%\VST3\jdrummer.vst3` |
 
-Keep the `Soundfonts` folder beside the app or plug-in, or set `JDRUMMER_SOUNDFONTS` to that folder. The standalone app can also be run from `dist\jdrummer-windows-x86_64\jdrummer.exe`.
+The VST3 carries its kits in `jdrummer.vst3\Contents\Resources\Soundfonts`. Keep a `Soundfonts` folder beside `jdrummer.clap` and `jdrummer.exe`, or set `JDRUMMER_SOUNDFONTS`. Kits you add later go in `%LOCALAPPDATA%\jdrummer\Soundfonts`, which the plug-in creates on first load. The standalone app can also be run from `dist\jdrummer-windows-x86_64\jdrummer.exe`.
 
 Rescan plug-ins in the DAW after copying.
 
@@ -163,6 +165,10 @@ mkdir -p "$OUT/jdrummer.vst3/Contents/MacOS" "$OUT/jdrummer.clap/Contents/MacOS"
 install -m755 target/release/libjdrummer.dylib "$OUT/jdrummer.vst3/Contents/MacOS/jdrummer"
 install -m755 target/release/libjdrummer.dylib "$OUT/jdrummer.clap/Contents/MacOS/jdrummer"
 install -m755 target/release/jdrummer "$OUT/jdrummer.app/Contents/MacOS/jdrummer"
+mkdir -p "$OUT/jdrummer.vst3/Contents/Resources/Soundfonts" "$OUT/jdrummer.clap/Contents/Resources/Soundfonts" "$OUT/jdrummer.app/Contents/Resources/Soundfonts"
+cp -a Soundfonts/. "$OUT/jdrummer.vst3/Contents/Resources/Soundfonts/"
+cp -a Soundfonts/. "$OUT/jdrummer.clap/Contents/Resources/Soundfonts/"
+cp -a Soundfonts/. "$OUT/jdrummer.app/Contents/Resources/Soundfonts/"
 ```
 
 Then give each bundle an `Info.plist` and an ad-hoc signature. The packaging script does this in `mac_bundle()`. For a local build, ad-hoc signing is enough:
@@ -173,7 +179,7 @@ codesign --force -s - dist/jdrummer-macos/jdrummer.clap
 codesign --force -s - dist/jdrummer-macos/jdrummer.app
 ```
 
-Copy `Soundfonts` next to the app or plug-in if you assemble the folder by hand.
+Copy the kits into each bundle's `Contents/Resources/Soundfonts` before signing, if you assemble the folders by hand.
 
 A distributable build for other people's Macs needs a Developer ID signature and notarization. The packaging script only ad-hoc signs.
 
@@ -186,7 +192,7 @@ A distributable build for other people's Macs needs a Developer ID signature and
 
 The app bundle can be opened from the dist folder or copied to `/Applications`.
 
-Keep the `Soundfonts` folder beside the app or plug-in, or set `JDRUMMER_SOUNDFONTS` to that folder.
+Each macOS bundle carries its kits in `Contents/Resources/Soundfonts`. Kits you add later go in `~/Library/Application Support/jdrummer/Soundfonts`, which the plug-in creates on first load. `JDRUMMER_SOUNDFONTS` can point at another folder.
 
 If Gatekeeper blocks an ad-hoc signed build you compiled yourself, allow it in System Settings, or run:
 
@@ -215,6 +221,14 @@ Sampled kits read the Echoes Pro Studio library when it is present:
 `BRAMBLE_SOUNDS` can point at another copy. `BRAMBLE_SOUNDS=off` forces the synthesized kits.
 
 The Grooves MIDI files are embedded in the plug-in. The `Grooves` folder in a package is the same library as files.
+
+The packaged VST3 carries its SF2 kits in `Contents/Resources/Soundfonts`. A bare Linux or Windows CLAP looks for `Soundfonts` beside the `.clap` file. Kits added later go in the user folder:
+
+| System | User Soundfonts folder |
+|---|---|
+| Linux | `~/.local/share/jdrummer/Soundfonts` |
+| macOS | `~/Library/Application Support/jdrummer/Soundfonts` |
+| Windows | `%LOCALAPPDATA%\jdrummer\Soundfonts` |
 
 ## Tests
 
