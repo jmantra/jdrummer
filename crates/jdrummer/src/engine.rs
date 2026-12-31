@@ -14,6 +14,7 @@ use lg_synth::sampler::Sampler;
 use lg_synth::wav::Audio;
 use nice_plug::prelude::NoteEvent;
 use session_ui::dmd::{DmdDoc, PADS};
+use session_ui::mixer::{Mixer, CHANNEL_COUNT};
 use session_ui::soundfonts;
 
 use crate::shared::Shared;
@@ -103,6 +104,82 @@ fn isolate_designer_pad(kit: &mut Kit, note: u8) {
         Kit::SoundFont(s) => s.keep_pad_note(note),
         Kit::Sampled(_) | Kit::Synth(_) | Kit::Machine(_) => {}
     }
+}
+
+/// Balance pan that stays at unity in the center, so the default mixer does not change the kit.
+fn pan_gains(pan: f32) -> (f32, f32) {
+    let p = pan.clamp(-1.0, 1.0);
+    if p >= 0.0 { (1.0 - p, 1.0) } else { (1.0, 1.0 + p) }
+}
+
+/// Per-channel compressor memory: peak envelope, slow loudness, and smoothed makeup.
+#[derive(Clone, Copy)]
+struct CompState {
+    env: f32,
+    dry_loud: f32,
+    wet_loud: f32,
+    dry_peak: f32,
+    makeup: f32,
+}
+
+impl Default for CompState {
+    fn default() -> Self {
+        CompState { env: 0.0, dry_loud: 0.0, wet_loud: 0.0, dry_peak: 0.0, makeup: 1.0 }
+    }
+}
+
+/// One-knob stereo compressor. Amount 0 is a bypass. Threshold, ratio, attack, and release are fixed.
+/// Makeup slowly matches dry loudness, then caps so the hit does not get louder than it started.
+fn compress_stereo(state: &mut CompState, left: f32, right: f32, amount: f32, rate: f32) -> (f32, f32) {
+    let amount = amount.clamp(0.0, 1.0);
+    if amount <= 0.0 {
+        state.makeup = 1.0;
+        return (left, right);
+    }
+    let peak = left.abs().max(right.abs());
+    let attack = (-1.0 / (0.010 * rate)).exp();
+    let release = (-1.0 / (0.080 * rate)).exp();
+    let coeff = if peak > state.env { attack } else { release };
+    state.env = coeff * state.env + (1.0 - coeff) * peak;
+    let thresh = lg_dsp::db_to_gain(-8.0 - amount * 22.0);
+    let ratio = 1.0 + amount * 7.0;
+    let gain = if state.env > thresh && state.env > 1e-9 {
+        (state.env / thresh).powf(1.0 / ratio - 1.0)
+    } else {
+        1.0
+    };
+    let wet_l = left * gain;
+    let wet_r = right * gain;
+    let loud = (-1.0 / (0.250 * rate)).exp();
+    let dry_ms = 0.5 * (left * left + right * right);
+    let wet_ms = 0.5 * (wet_l * wet_l + wet_r * wet_r);
+    state.dry_loud = loud * state.dry_loud + (1.0 - loud) * dry_ms;
+    state.wet_loud = loud * state.wet_loud + (1.0 - loud) * wet_ms;
+
+    let peak_rel = (-1.0 / (0.080 * rate)).exp();
+    state.dry_peak = if peak > state.dry_peak { peak } else { peak_rel * state.dry_peak + (1.0 - peak_rel) * peak };
+
+    let mut target = if state.wet_loud > 1e-12 && state.dry_loud > 1e-12 {
+        (state.dry_loud / state.wet_loud).sqrt()
+    } else {
+        1.0
+    };
+    // Full compression can pull a drum hit down by more than 12 dB. The peak ceiling
+    // below is what prevents clipping; this cap only stops runaway makeup on silence.
+    target = target.clamp(1.0, lg_dsp::db_to_gain(24.0));
+
+    let smooth = (-1.0 / (0.080 * rate)).exp();
+    state.makeup = smooth * state.makeup + (1.0 - smooth) * target;
+    let mut out_l = wet_l * state.makeup;
+    let mut out_r = wet_r * state.makeup;
+    // Keep the restored hit from rising above the dry peak, including the preserved transient.
+    let out_peak = out_l.abs().max(out_r.abs());
+    if state.dry_peak > 1e-9 && out_peak > state.dry_peak {
+        let scale = state.dry_peak / out_peak;
+        out_l *= scale;
+        out_r *= scale;
+    }
+    (out_l, out_r)
 }
 
 /// Play each Designer pad note on `key` and write a one-shot WAV for it.
@@ -232,6 +309,10 @@ pub struct Engine {
     groups: Vec<(Vec<f32>, Vec<f32>)>,
     /// Scratch for one play_span slice, so fan-out does not allocate while rendering.
     span_groups: Vec<(Vec<f32>, Vec<f32>)>,
+    /// Last mixer copied from the session.
+    mixer: Mixer,
+    /// Per-channel compressor state, so gain reduction and makeup carry across buffers.
+    comp: [CompState; CHANNEL_COUNT],
 }
 
 impl Engine {
@@ -260,6 +341,8 @@ impl Engine {
             dmd_decode: None,
             groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
             span_groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
+            mixer: Mixer::default(),
+            comp: [CompState::default(); CHANNEL_COUNT],
         }
     }
 
@@ -270,6 +353,7 @@ impl Engine {
     pub fn start(&mut self, rate: f32) {
         self.rate = rate;
         self.limit_gain = 1.0;
+        self.comp = [CompState::default(); CHANNEL_COUNT];
         self.kit_key.clear();
         self.sync_load = true;
         self.pull();
@@ -303,6 +387,7 @@ impl Engine {
         self.pending.clear();
         self.preview_tick = 0.0;
         self.limit_gain = 1.0;
+        self.comp = [CompState::default(); CHANNEL_COUNT];
         self.clip_pos = 0.0;
     }
 
@@ -334,6 +419,7 @@ impl Engine {
         }
         let key = s.kit_key();
         let dmd = if key.starts_with("dmd:") { Some(s.dmd.clone()) } else { None };
+        self.mixer = s.mixer.clamped();
         drop(s);
         self.take_loaded_kit();
         if key != self.kit_key {
@@ -524,6 +610,9 @@ impl Engine {
             }
             self.render_kit(&mut l[..n], &mut r[..n], fanout);
         }
+        if fanout {
+            self.apply_mixer(&mut l[..n], &mut r[..n]);
+        }
         if self.shared.matcher.play_clip.load(std::sync::atomic::Ordering::Relaxed) {
             let wrapped = self.mix_clip(&mut l[..n], &mut r[..n]);
             if wrapped && preview {
@@ -533,6 +622,58 @@ impl Engine {
             self.clip_pos = 0.0;
         }
         self.limit_peaks(&mut l[..n], &mut r[..n]);
+    }
+
+    /// Mix the 16 fan-out groups, then rebuild Main from those groups plus the kit room residual.
+    fn apply_mixer(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len().min(r.len());
+        if n == 0 {
+            return;
+        }
+        // Leave the room (and any other Main-only signal) in l/r by subtracting the dry groups.
+        let mut dry_energy = 0.0f32;
+        for (gl, gr) in &self.groups {
+            let m = n.min(gl.len()).min(gr.len());
+            for i in 0..m {
+                dry_energy += gl[i] * gl[i] + gr[i] * gr[i];
+                l[i] -= gl[i];
+                r[i] -= gr[i];
+            }
+        }
+        let mixer = self.mixer;
+        let rate = self.rate.max(1.0);
+        let mut proc_energy = 0.0f32;
+        for (idx, ch) in mixer.channels.iter().enumerate() {
+            let Some((gl, gr)) = self.groups.get_mut(idx) else { break };
+            let m = n.min(gl.len()).min(gr.len());
+            let (pan_l, pan_r) = pan_gains(ch.pan);
+            let gain = if ch.mute { 0.0 } else { ch.volume };
+            let state = &mut self.comp[idx];
+            for i in 0..m {
+                let (cl, cr) = compress_stereo(state, gl[i], gr[i], ch.compress, rate);
+                gl[i] = cl * gain * pan_l;
+                gr[i] = cr * gain * pan_r;
+                proc_energy += gl[i] * gl[i] + gr[i] * gr[i];
+            }
+        }
+        // Room follows the dry mix, so muting every channel also silences the room on Main.
+        let room = if dry_energy > 1e-12 { (proc_energy / dry_energy).sqrt() } else { 1.0 };
+        for i in 0..n {
+            l[i] *= room;
+            r[i] *= room;
+        }
+        for (gl, gr) in &self.groups {
+            let m = n.min(gl.len()).min(gr.len());
+            for i in 0..m {
+                l[i] += gl[i];
+                r[i] += gr[i];
+            }
+        }
+        let master = mixer.master;
+        for i in 0..n {
+            l[i] *= master;
+            r[i] *= master;
+        }
     }
 
     fn render_kit(&mut self, l: &mut [f32], r: &mut [f32], fanout: bool) {
@@ -727,6 +868,155 @@ mod tests {
         assert!(energy(&l) + energy(&r) > 1e-4, "note {note} stays on Main");
         assert!(energy(&groups[group].0) + energy(&groups[group].1) > 1e-4, "note {note} on group {group}");
         assert!(energy(&groups[other].0) + energy(&groups[other].1) < 1e-8, "note {note} silent on group {other}");
+    }
+
+    fn mixer_engine(kit: &str) -> (Arc<Shared>, Engine) {
+        let shared = Arc::new(Shared::new());
+        {
+            let mut session = shared.doc.lock().unwrap();
+            session.choose_kit(kit);
+        }
+        let mut engine = Engine::new(shared.clone());
+        engine.start(48000.0);
+        (shared, engine)
+    }
+
+    fn set_mixer(shared: &Shared, edit: impl FnOnce(&mut session_ui::mixer::Mixer)) {
+        let mut session = shared.doc.lock().unwrap();
+        edit(&mut session.mixer);
+        session.mixer = session.mixer.clamped();
+    }
+
+    fn render_notes(engine: &mut Engine, notes: &[u8], n: usize) -> (Vec<f32>, Vec<f32>) {
+        engine.reset();
+        engine.kit.reset();
+        for &note in notes {
+            engine.kit.note_on(note, 120);
+        }
+        let mut l = vec![0.0; n];
+        let mut r = vec![0.0; n];
+        engine.render_multi(&mut l, &mut r, 0.0, false, false, 120.0);
+        (l, r)
+    }
+
+    #[test]
+    fn default_mixer_leaves_main_unchanged() {
+        let (_shared, mut engine) = mixer_engine("synth:0");
+        engine.kit.note_on(36, 120);
+        engine.kit.note_on(38, 110);
+        let n = 2048;
+        let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+        for (a, b) in &mut engine.groups {
+            a.resize(n, 0.0);
+            b.resize(n, 0.0);
+            a.fill(0.0);
+            b.fill(0.0);
+        }
+        let mut groups = std::mem::take(&mut engine.groups);
+        engine.kit.render_fanout(&mut l, &mut r, &mut groups);
+        engine.groups = groups;
+        let before_l = l.clone();
+        let before_r = r.clone();
+        engine.apply_mixer(&mut l, &mut r);
+        let err = before_l.iter().zip(&l).chain(before_r.iter().zip(&r)).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(err < 1e-5, "default mixer changed Main by {err}");
+    }
+
+    #[test]
+    fn mute_kick_silences_kick_and_leaves_snare() {
+        let (shared, mut engine) = mixer_engine("synth:0");
+        set_mixer(&shared, |m| m.channels[0].mute = true);
+        let (_l, _r) = render_notes(&mut engine, &[36, 38], 2048);
+        let kick = energy(&engine.groups()[0].0) + energy(&engine.groups()[0].1);
+        let snare = energy(&engine.groups()[1].0) + energy(&engine.groups()[1].1);
+        assert!(kick < 1e-8, "muted kick aux {kick}");
+        assert!(snare > 1e-4, "snare aux {snare}");
+
+        let (shared, mut engine) = mixer_engine("synth:0");
+        let (open_l, open_r) = render_notes(&mut engine, &[36], 2048);
+        set_mixer(&shared, |m| m.channels[0].volume = 0.0);
+        let (mute_l, mute_r) = render_notes(&mut engine, &[36], 2048);
+        assert!(energy(&open_l) + energy(&open_r) > 1e-4);
+        assert!(energy(&mute_l) + energy(&mute_r) < 1e-6, "zero kick volume still on Main");
+    }
+
+    #[test]
+    fn hard_pan_moves_a_channel_to_one_side() {
+        let (shared, mut engine) = mixer_engine("synth:0");
+        set_mixer(&shared, |m| m.channels[0].pan = -1.0);
+        let _ = render_notes(&mut engine, &[36], 2048);
+        let left = energy(&engine.groups()[0].0);
+        let right = energy(&engine.groups()[0].1);
+        assert!(left > 1e-4, "hard left kick {left}");
+        assert!(right < 1e-8, "hard left still on the right {right}");
+    }
+
+    fn peak_pair(l: &[f32], r: &[f32]) -> f32 {
+        l.iter().chain(r).fold(0.0f32, |a, x| a.max(x.abs()))
+    }
+
+    fn rms_pair(l: &[f32], r: &[f32]) -> f32 {
+        let n = (l.len() + r.len()).max(1) as f32;
+        ((energy(l) + energy(r)) / n).sqrt()
+    }
+
+    fn render_kicks(engine: &mut Engine, hits: usize, gap: usize) -> (Vec<f32>, Vec<f32>) {
+        engine.reset();
+        engine.kit.reset();
+        let n = hits * gap;
+        let mut l = vec![0.0; n];
+        let mut r = vec![0.0; n];
+        for h in 0..hits {
+            engine.kit.note_on(36, 120);
+            let at = h * gap;
+            engine.render_multi(&mut l[at..at + gap], &mut r[at..at + gap], 0.0, false, false, 120.0);
+        }
+        (l, r)
+    }
+
+    #[test]
+    fn compression_controls_peaks_without_dropping_loudness() {
+        let (_shared, mut open) = mixer_engine("synth:0");
+        let _ = render_kicks(&mut open, 6, 8000);
+        let open_l = open.groups()[0].0.clone();
+        let open_r = open.groups()[0].1.clone();
+        let open_peak = peak_pair(&open_l, &open_r);
+        let open_rms = rms_pair(&open_l, &open_r);
+        let open_energy = energy(&open_l) + energy(&open_r);
+
+        let (shared, mut crushed) = mixer_engine("synth:0");
+        set_mixer(&shared, |m| m.channels[0].compress = 1.0);
+        let _ = render_kicks(&mut crushed, 6, 8000);
+        let comp_l = &crushed.groups()[0].0;
+        let comp_r = &crushed.groups()[0].1;
+        let comp_peak = peak_pair(comp_l, comp_r);
+        let comp_rms = rms_pair(comp_l, comp_r);
+        let comp_energy = energy(comp_l) + energy(comp_r);
+
+        assert!(open_peak > 0.05, "open kick peak {open_peak}");
+        assert!(open_rms > 1e-4, "open kick rms {open_rms}");
+        let open_crest = open_peak / open_rms;
+        let comp_crest = comp_peak / comp_rms.max(1e-9);
+        // The 10 ms attack keeps the kick click, so the peak stays near the dry hit.
+        // Makeup brings the body back, which is what restores loudness.
+        let energy_ratio = comp_energy / open_energy.max(1e-9);
+        assert!(energy_ratio > 0.7 && energy_ratio < 1.15, "compressed energy ratio {energy_ratio}");
+        assert!(comp_rms > open_rms * 0.85, "compressed rms {comp_rms} vs open {open_rms}");
+        assert!(comp_peak <= open_peak * 1.02, "compressed peak {comp_peak} vs open {open_peak}");
+        assert!(comp_crest < open_crest * 1.15, "crest {comp_crest} vs open {open_crest}");
+    }
+
+    #[test]
+    fn master_scales_main() {
+        let (shared, mut engine) = mixer_engine("synth:0");
+        let (full_l, full_r) = render_notes(&mut engine, &[36], 2048);
+        set_mixer(&shared, |m| m.master = 0.5);
+        let (half_l, half_r) = render_notes(&mut engine, &[36], 2048);
+        let full = energy(&full_l) + energy(&full_r);
+        let half = energy(&half_l) + energy(&half_r);
+        assert!(full > 1e-4, "full master {full}");
+        let ratio = half / full;
+        assert!((ratio - 0.25).abs() < 0.05, "master half energy ratio {ratio}");
     }
 
     #[test]

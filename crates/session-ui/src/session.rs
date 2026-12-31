@@ -9,6 +9,7 @@ use lg_players::{Marker, Note, RegionSpec};
 use crate::dmd::DmdDoc;
 use crate::grooves;
 use crate::manual::{apply_manual, DrumManual};
+use crate::mixer::Mixer;
 use crate::soundfonts;
 
 /// Phrase length, in bars.
@@ -133,6 +134,8 @@ pub struct Session {
     pub bpm: f32,
     /// Drum Machine Designer pads and kit knobs.
     pub dmd: DmdDoc,
+    /// Channel volume, pan, compression, and master.
+    pub mixer: Mixer,
 }
 
 impl Default for Session {
@@ -149,6 +152,7 @@ impl Default for Session {
             generation: 0,
             bpm: 120.0,
             dmd: DmdDoc::default(),
+            mixer: Mixer::default(),
         };
         s.rebuild();
         s
@@ -384,6 +388,7 @@ impl Session {
         let muted: String = self.manual.muted.iter().map(|b| if *b { '1' } else { '0' }).collect();
         line(&mut s, "muted", &muted);
         self.dmd.write_lines(&mut |k, v| line(&mut s, k, v));
+        self.mixer.write_lines(&mut |k, v| line(&mut s, k, v));
         s
     }
 
@@ -471,6 +476,7 @@ impl Session {
                     }
                 }
                 other if s.dmd.read_line(other, v) => saw_dmd = true,
+                other if s.mixer.read_line(other, v) => {}
                 _ => {}
             }
         }
@@ -733,6 +739,29 @@ mod tests {
         assert_eq!(old.params.percussion.variation, 3);
         assert_eq!(old.params.toms_level, KitLevel::High);
         assert_eq!(old.params.crashes_level, KitLevel::Off);
+    }
+
+    #[test]
+    fn mixer_settings_survive_save_and_old_sessions_keep_defaults() {
+        let mut s = Session::default();
+        s.mixer.channels[0].volume = 0.4;
+        s.mixer.channels[0].pan = -0.5;
+        s.mixer.channels[0].compress = 0.7;
+        s.mixer.channels[0].mute = true;
+        s.mixer.channels[1].volume = 1.2;
+        s.mixer.master = 0.8;
+        let loaded = Session::read(&s.write()).unwrap();
+        assert!((loaded.mixer.channels[0].volume - 0.4).abs() < 1e-5);
+        assert!((loaded.mixer.channels[0].pan + 0.5).abs() < 1e-5);
+        assert!((loaded.mixer.channels[0].compress - 0.7).abs() < 1e-5);
+        assert!(loaded.mixer.channels[0].mute);
+        assert!((loaded.mixer.channels[1].volume - 1.2).abs() < 1e-5);
+        assert!((loaded.mixer.master - 0.8).abs() < 1e-5);
+        assert!(loaded.write().starts_with("jdrummer 2\n"));
+
+        let text: String = s.write().lines().filter(|l| !l.starts_with("mixer")).collect::<Vec<_>>().join("\n");
+        let old = Session::read(&text).unwrap();
+        assert_eq!(old.mixer, Mixer::default());
     }
 
     #[test]

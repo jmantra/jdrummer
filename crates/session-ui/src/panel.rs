@@ -10,6 +10,7 @@ use crate::grooves;
 use crate::look;
 use crate::manual::MANUAL_ROWS;
 use crate::matcher::{MatchPlay, MatchView};
+use crate::mixer::{max_gain, CHANNEL_COUNT, CHANNEL_SHORT};
 use crate::session::{browser_kit_matches, browser_kits, BARS_MAX, BARS_MIN, Session};
 
 pub const W: f32 = 1100.0;
@@ -26,6 +27,10 @@ pub trait DrummerHost {
     fn session(&mut self) -> &mut Session;
     /// Remember the session, then apply an edit and rebuild the notes.
     fn edit(&mut self, f: &mut dyn FnMut(&mut Session));
+    /// Change mixer settings without regenerating the phrase.
+    fn edit_mix(&mut self, f: &mut dyn FnMut(&mut Session)) {
+        self.edit(f);
+    }
     fn regenerate(&mut self);
     fn undo(&mut self);
     fn set_preview(&mut self, on: bool);
@@ -159,7 +164,7 @@ pub fn show(ui: &mut egui::Ui, host: &mut dyn DrummerHost, picking: &mut bool, d
     let tab = ui.data(|d| d.get_temp::<usize>(ui.id().with("tab")).unwrap_or(0));
     let mut tab_now = tab;
     let mut tab_x = body.min.x + 12.0;
-    for (i, name) in ["Main", "Details", "Manual", "Match", "Designer"].iter().enumerate() {
+    for (i, name) in ["Main", "Mixer", "Details", "Manual", "Match", "Designer"].iter().enumerate() {
         let w = if *name == "Designer" { 84.0 } else { 72.0 };
         let r = Rect::from_min_size(pos2(tab_x, body.min.y), vec2(w, 24.0));
         if button(ui, r, name) {
@@ -170,18 +175,162 @@ pub fn show(ui: &mut egui::Ui, host: &mut dyn DrummerHost, picking: &mut bool, d
         }
         tab_x += w + 6.0;
     }
-    if tab_now == 4 && tab != 4 {
+    if tab_now == 5 && tab != 5 {
         host.ensure_designer_kit();
     }
     ui.data_mut(|d| d.insert_temp(ui.id().with("tab"), tab_now));
 
     let panel = Rect::from_min_max(pos2(body.min.x + 8.0, body.min.y + 32.0), pos2(body.max.x - 8.0, body.max.y - 8.0));
     match tab_now {
-        1 => details(ui, panel, host),
-        2 => manual(ui, panel, host),
-        3 => match_tab(ui, panel, host),
-        4 => designer_tab(ui, panel, host),
+        1 => mixer_tab(ui, panel, host),
+        2 => details(ui, panel, host),
+        3 => manual(ui, panel, host),
+        4 => match_tab(ui, panel, host),
+        5 => designer_tab(ui, panel, host),
         _ => main_tab(ui, panel, host),
+    }
+}
+
+fn mixer_tab(ui: &mut egui::Ui, panel: Rect, host: &mut dyn DrummerHost) {
+    let master_w = 58.0;
+    let gap = 4.0;
+    let strip_w = ((panel.width() - master_w - gap) / CHANNEL_COUNT as f32).max(48.0);
+    for i in 0..CHANNEL_COUNT {
+        let r = Rect::from_min_size(pos2(panel.min.x + i as f32 * strip_w, panel.min.y), vec2(strip_w - 2.0, panel.height()));
+        mixer_strip(ui, r, i, host);
+    }
+    let master = Rect::from_min_size(pos2(panel.max.x - master_w, panel.min.y), vec2(master_w, panel.height()));
+    mixer_master(ui, master, host);
+}
+
+fn mixer_strip(ui: &mut egui::Ui, r: Rect, index: usize, host: &mut dyn DrummerHost) {
+    let ch = host.session().mixer.channels[index];
+    ui.painter().rect_filled(r, 4.0, look::pick(0x1c1c1c, 0xffffff));
+    ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
+    ui.painter().text(pos2(r.center().x, r.min.y + 12.0), Align2::CENTER_CENTER, CHANNEL_SHORT[index], look::regular(11.0), look::text());
+
+    let mute_r = Rect::from_center_size(pos2(r.center().x, r.min.y + 30.0), vec2(22.0, 16.0));
+    let mute_resp = ui.interact(mute_r, ui.id().with(("mix-mute", index)), Sense::click());
+    ui.painter().rect_filled(mute_r, 3.0, if ch.mute { YELLOW } else { look::group_bg() });
+    ui.painter().text(mute_r.center(), Align2::CENTER_CENTER, "M", look::regular(11.0), if ch.mute { Color32::BLACK } else { look::text() });
+    if mute_resp.clicked() {
+        host.edit_mix(&mut |s| s.mixer.channels[index].mute = !s.mixer.channels[index].mute);
+    }
+
+    let pan_r = Rect::from_min_size(pos2(r.min.x + 4.0, r.min.y + 44.0), vec2(r.width() - 8.0, 28.0));
+    if let Some(pan) = mixer_pan(ui, pan_r, index, ch.pan) {
+        host.edit_mix(&mut |s| s.mixer.channels[index].pan = pan);
+    }
+
+    let comp_r = Rect::from_min_size(pos2(r.min.x + 2.0, r.min.y + 74.0), vec2(r.width() - 4.0, 52.0));
+    if let Some(comp) = mixer_knob(ui, comp_r, ("mix-comp", index), "Comp", ch.compress) {
+        host.edit_mix(&mut |s| s.mixer.channels[index].compress = comp);
+    }
+
+    let fader = Rect::from_min_max(pos2(r.min.x + 8.0, r.min.y + 132.0), pos2(r.max.x - 8.0, r.max.y - 18.0));
+    if let Some(volume) = mixer_fader(ui, fader, ("mix-vol", index), ch.volume) {
+        host.edit_mix(&mut |s| s.mixer.channels[index].volume = volume);
+    }
+    ui.painter().text(pos2(r.center().x, r.max.y - 8.0), Align2::CENTER_CENTER, gain_label(ch.volume), look::regular(10.0), look::text_dim());
+}
+
+fn mixer_master(ui: &mut egui::Ui, r: Rect, host: &mut dyn DrummerHost) {
+    let master = host.session().mixer.master;
+    ui.painter().rect_filled(r, 4.0, look::pick(0x242424, 0xf4f4f6));
+    ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
+    ui.painter().text(pos2(r.center().x, r.min.y + 12.0), Align2::CENTER_CENTER, "Master", look::semibold(11.0), look::text());
+    let fader = Rect::from_min_max(pos2(r.min.x + 10.0, r.min.y + 28.0), pos2(r.max.x - 10.0, r.max.y - 18.0));
+    if let Some(volume) = mixer_fader(ui, fader, "mix-master", master) {
+        host.edit_mix(&mut |s| s.mixer.master = volume);
+    }
+    ui.painter().text(pos2(r.center().x, r.max.y - 8.0), Align2::CENTER_CENTER, gain_label(master), look::regular(10.0), look::text_dim());
+}
+
+fn mixer_pan(ui: &mut egui::Ui, r: Rect, index: usize, pan: f32) -> Option<f32> {
+    ui.painter().text(pos2(r.center().x, r.min.y + 6.0), Align2::CENTER_CENTER, "Pan", look::regular(10.0), look::text_dim());
+    let track = Rect::from_min_size(pos2(r.min.x, r.min.y + 14.0), vec2(r.width(), 6.0));
+    let resp = ui.interact(track.expand(6.0), ui.id().with(("mix-pan", index)), Sense::click_and_drag());
+    ui.painter().rect_filled(track, 3.0, look::pick(0x3a3a3a, 0xd0d0d4));
+    let t = ((pan.clamp(-1.0, 1.0) + 1.0) * 0.5).clamp(0.0, 1.0);
+    ui.painter().circle_filled(pos2(track.min.x + t * track.width(), track.center().y), 5.0, YELLOW);
+    if resp.double_clicked() {
+        return Some(0.0);
+    }
+    if (resp.dragged() || resp.clicked()) && resp.interact_pointer_pos().is_some() {
+        let x = resp.interact_pointer_pos().unwrap().x;
+        let next = (((x - track.min.x) / track.width()).clamp(0.0, 1.0) * 2.0 - 1.0).clamp(-1.0, 1.0);
+        if (next - pan).abs() > 1e-4 {
+            return Some(next);
+        }
+    }
+    None
+}
+
+fn mixer_knob(ui: &mut egui::Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, name: &str, value: f32) -> Option<f32> {
+    let resp = ui.interact(r, ui.id().with(id), Sense::click_and_drag());
+    let c = pos2(r.center().x, r.min.y + 20.0);
+    let start = std::f32::consts::PI * (0.5 + 1.0 / 6.0);
+    let sweep = std::f32::consts::PI * 5.0 / 3.0;
+    let frac = value.clamp(0.0, 1.0);
+    let ring_r = 14.0;
+    let p = ui.painter();
+    knob_arc(p, c, ring_r, start, start + sweep, 3.0, Color32::from_gray(0x2a));
+    if frac > 0.01 {
+        knob_arc(p, c, ring_r, start, start + sweep * frac, 3.0, YELLOW);
+    }
+    p.circle_filled(c, 11.0, Color32::from_gray(if resp.hovered() || resp.dragged() { 0x44 } else { 0x3a }));
+    let ang = start + sweep * frac;
+    p.line_segment([pos2(c.x + ang.cos() * 5.0, c.y + ang.sin() * 5.0), pos2(c.x + ang.cos() * 10.0, c.y + ang.sin() * 10.0)], Stroke::new(2.0, YELLOW));
+    p.text(pos2(r.center().x, r.max.y - 6.0), Align2::CENTER_CENTER, name, look::regular(10.0), look::text());
+    if resp.double_clicked() {
+        return Some(0.0);
+    }
+    if resp.dragged() {
+        let next = (value - resp.drag_delta().y * 0.008).clamp(0.0, 1.0);
+        if (next - value).abs() > 1e-4 {
+            return Some(next);
+        }
+    }
+    None
+}
+
+fn mixer_fader(ui: &mut egui::Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, gain: f32) -> Option<f32> {
+    let resp = ui.interact(r, ui.id().with(id), Sense::click_and_drag());
+    let track = Rect::from_center_size(r.center(), vec2(6.0, r.height() - 8.0));
+    ui.painter().rect_filled(track, 3.0, look::pick(0x3a3a3a, 0xd0d0d4));
+    let t = gain_to_fader(gain);
+    let y = track.max.y - t * track.height();
+    let cap = Rect::from_center_size(pos2(track.center().x, y), vec2(r.width().min(28.0), 10.0));
+    ui.painter().rect_filled(cap, 2.0, if resp.hovered() || resp.dragged() { YELLOW } else { look::pick(0xd0d0d0, 0x3a3a3a) });
+    if resp.double_clicked() {
+        return Some(1.0);
+    }
+    if (resp.dragged() || resp.clicked()) && resp.interact_pointer_pos().is_some() {
+        let py = resp.interact_pointer_pos().unwrap().y;
+        let next_t = (1.0 - (py - track.min.y) / track.height()).clamp(0.0, 1.0);
+        let next = fader_to_gain(next_t);
+        if (next - gain).abs() > 1e-4 {
+            return Some(next);
+        }
+    }
+    None
+}
+
+fn gain_to_fader(gain: f32) -> f32 {
+    let g = gain.clamp(0.0, max_gain());
+    if g <= 1.0 { g * 0.8 } else { 0.8 + (g - 1.0) / (max_gain() - 1.0) * 0.2 }
+}
+
+fn fader_to_gain(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.8 { t / 0.8 } else { 1.0 + (t - 0.8) / 0.2 * (max_gain() - 1.0) }
+}
+
+fn gain_label(gain: f32) -> String {
+    if gain <= 1e-4 {
+        "-inf".into()
+    } else {
+        format!("{:.1}", 20.0 * gain.log10())
     }
 }
 
@@ -1067,6 +1216,26 @@ fn character_browser(ui: &mut egui::Ui, body: Rect, host: &mut dyn DrummerHost, 
     let _ = Genre::Rock;
 }
 
+const XY_BALL: f32 = 7.0;
+
+fn xy_travel(pad: Rect) -> Rect {
+    pad.shrink(XY_BALL)
+}
+
+fn xy_ball_at(pad: Rect, complexity: f32, intensity: f32) -> egui::Pos2 {
+    let travel = xy_travel(pad);
+    let c = complexity.clamp(0.0, 1.0);
+    let i = intensity.clamp(0.0, 1.0);
+    pos2(travel.min.x + c * travel.width(), travel.max.y - i * travel.height())
+}
+
+fn xy_values(pad: Rect, pos: egui::Pos2) -> (f32, f32) {
+    let travel = xy_travel(pad);
+    let x = ((pos.x - travel.min.x) / travel.width()).clamp(0.0, 1.0);
+    let y = (1.0 - (pos.y - travel.min.y) / travel.height()).clamp(0.0, 1.0);
+    (x, y)
+}
+
 fn xy_pad(ui: &mut egui::Ui, pad: Rect, host: &mut dyn DrummerHost) {
     let resp = ui.interact(pad, ui.id().with("xy"), Sense::click_and_drag());
     ui.painter().rect_filled(pad, 6.0, look::pick(0x1c1c1c, 0xffffff));
@@ -1075,14 +1244,11 @@ fn xy_pad(ui: &mut egui::Ui, pad: Rect, host: &mut dyn DrummerHost) {
     ui.painter().text(pos2(pad.max.x - 8.0, pad.max.y - 10.0), Align2::RIGHT_CENTER, "Complex", look::regular(11.0), look::text_dim());
     ui.painter().text(pos2(pad.center().x, pad.min.y + 10.0), Align2::CENTER_CENTER, "Loud", look::regular(11.0), look::text_dim());
     ui.painter().text(pos2(pad.center().x, pad.max.y - 24.0), Align2::CENTER_CENTER, "Soft", look::regular(11.0), look::text_dim());
-    let c = host.session().params.complexity.clamp(0.0, 1.0);
-    let i = host.session().params.intensity.clamp(0.0, 1.0);
-    let at = pos2(pad.min.x + c * pad.width(), pad.max.y - i * pad.height());
-    ui.painter().circle_filled(at, 7.0, YELLOW);
+    let at = xy_ball_at(pad, host.session().params.complexity, host.session().params.intensity);
+    ui.painter().circle_filled(at, XY_BALL, YELLOW);
     if resp.dragged() || resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            let x = ((pos.x - pad.min.x) / pad.width()).clamp(0.0, 1.0);
-            let y = (1.0 - (pos.y - pad.min.y) / pad.height()).clamp(0.0, 1.0);
+            let (x, y) = xy_values(pad, pos);
             host.edit(&mut |s| {
                 s.params.complexity = x;
                 s.params.intensity = y;
@@ -1295,7 +1461,7 @@ mod designer_slider_tests {
         let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(W, H));
         let body_y = TITLE_H + BAR_H + RULER_H + REGION_H + 8.0;
         let mut tab_x = area.min.x + 12.0;
-        for name in ["Main", "Details", "Manual", "Match"] {
+        for name in ["Main", "Mixer", "Details", "Manual", "Match"] {
             tab_x += if name == "Designer" { 84.0 } else { 72.0 } + 6.0;
         }
         click(ctx, host, pos2(tab_x + 42.0, body_y + 12.0));
@@ -1369,7 +1535,7 @@ mod designer_slider_tests {
         let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(W, H));
         let body_y = TITLE_H + BAR_H + RULER_H + REGION_H + 8.0;
         let mut tab_x = area.min.x + 12.0;
-        for tab in ["Main", "Details", "Manual", "Match", "Designer"] {
+        for tab in ["Main", "Mixer", "Details", "Manual", "Match", "Designer"] {
             let w = if tab == "Designer" { 84.0 } else { 72.0 };
             if tab == name {
                 click(ctx, host, pos2(tab_x + w * 0.5, body_y + 12.0));
@@ -1426,5 +1592,49 @@ mod designer_slider_tests {
         assert_eq!(host.session.params.crashes_level, KitLevel::Low, "Details Crashes");
         click(&ctx, &mut host, kit_level_stop(toms, 3));
         assert_eq!(host.session.params.toms_level, KitLevel::High, "Details Toms High");
+    }
+
+    #[test]
+    fn mixer_mute_updates_the_session() {
+        let ctx = egui::Context::default();
+        look::apply_style(&ctx, true);
+        let mut host = TestHost { session: Session::default() };
+        click_tab(&ctx, &mut host, "Mixer");
+        frame(&ctx, &mut host, Vec::new());
+        let panel = panel_rect();
+        let strip_w = ((panel.width() - 58.0 - 4.0) / CHANNEL_COUNT as f32).max(48.0);
+        let kick = Rect::from_min_size(panel.min, vec2(strip_w - 2.0, panel.height()));
+        click(&ctx, &mut host, pos2(kick.center().x, kick.min.y + 30.0));
+        assert!(host.session.mixer.channels[0].mute, "Kick mute");
+        assert!(!host.session.mixer.channels[1].mute, "Snare stays open");
+    }
+
+    #[test]
+    fn xy_ball_stays_inside_the_pad() {
+        let pad = Rect::from_min_size(pos2(8.0, 8.0), vec2(280.0, 220.0));
+        let points = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (0.5, 0.0),
+            (0.5, 1.0),
+            (0.0, 0.5),
+            (1.0, 0.5),
+        ];
+        for (complexity, intensity) in points {
+            let at = xy_ball_at(pad, complexity, intensity);
+            assert!(at.x - XY_BALL >= pad.min.x, "ball left of pad at {complexity},{intensity}");
+            assert!(at.x + XY_BALL <= pad.max.x, "ball right of pad at {complexity},{intensity}");
+            assert!(at.y - XY_BALL >= pad.min.y, "ball above pad at {complexity},{intensity}");
+            assert!(at.y + XY_BALL <= pad.max.y, "ball below pad at {complexity},{intensity}");
+            let (c, i) = xy_values(pad, at);
+            assert!((c - complexity).abs() < 1e-5, "complexity {c} != {complexity}");
+            assert!((i - intensity).abs() < 1e-5, "intensity {i} != {intensity}");
+        }
+        assert_eq!(xy_values(pad, pad.min), (0.0, 1.0));
+        assert_eq!(xy_values(pad, pad.max), (1.0, 0.0));
+        assert_eq!(xy_values(pad, pos2(pad.min.x, pad.max.y)), (0.0, 0.0));
+        assert_eq!(xy_values(pad, pos2(pad.max.x, pad.min.y)), (1.0, 1.0));
     }
 }

@@ -264,9 +264,10 @@ fn parse_midi(bytes: &[u8]) -> Option<Parsed> {
 }
 
 /// Apply the drummer controls to a loaded groove. The MIDI notes are the source; the controls
-/// thin, mute, time and scale those notes.
+/// thin, mute, time and scale those notes. Fills use the same schedule and fill writer as a
+/// generated phrase.
 pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signature: (u8, u8), length: u32, kit: KitMap) -> Vec<Note> {
-    use lg_players::drummer::{kit_level_keep_mask, SnareMode, SwingType, TempoFeel};
+    use lg_players::drummer::{kit_level_keep_mask, phrase_fills, SnareMode, SwingType, TempoFeel};
     use lg_players::{beats_of, Rng};
 
     let bar = lg_players::bar_ticks(signature).max(1);
@@ -274,14 +275,12 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
     let beat_t = beat_t.max(1);
     let complexity = params.complexity.clamp(0.0, 1.0);
     let intensity = params.intensity.clamp(0.0, 1.0);
-    let fills = params.fills.clamp(0.0, 1.0);
     let ghost = params.ghost_notes.clamp(0.0, 1.0);
     let hihat = params.hihat.clamp(0.0, 1.0);
     let humanize = params.humanize.clamp(0.0, 1.0);
     let swing = params.swing.clamp(0.0, 1.0);
     let feel = params.feel.clamp(-1.0, 1.0);
     let dynamics = params.dynamics.max(0.0);
-    let fill_complexity = params.fill_complexity.clamp(0.0, 1.0);
     let phrase_variation = params.phrase_variation.clamp(0.0, 1.0);
     let time_scale = match params.tempo {
         TempoFeel::Half => 2.0,
@@ -293,7 +292,8 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
     let tsd = if humanize <= 0.0 { 0.0 } else { 3.0 + 28.0 * humanize };
     let vsd = 1.5 + 6.0 * humanize;
     let feel_off = -(feel * if feel < 0.0 { 42.0 } else { 32.0 });
-    let last_bar = length.saturating_sub(bar);
+    let bars = length.div_ceil(bar).max(1);
+    let fills = phrase_fills(params, signature, bars);
     let mut out = Vec::new();
     let groove_family = |pitch: u8| {
         if pitch == 39 {
@@ -342,23 +342,16 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
 
         let on_beat = n.pos % beat_t < 8;
         let vel_floor = ((1.0 - complexity) * 36.0).round() as u8;
-        let last = n.pos >= last_bar;
-        if n.velocity < vel_floor && !(last && fill_complexity >= 0.75) {
+        if n.velocity < vel_floor {
             continue;
         }
-        if !on_beat && drop.chance((1.0 - complexity) * 0.55) && !(last && fill_complexity > 0.5) {
+        if !on_beat && drop.chance((1.0 - complexity) * 0.55) {
             continue;
         }
         if on_beat && complexity < 0.2 && n.pos % bar >= 8 && drop.chance((0.2 - complexity) * 1.6) {
             continue;
         }
         if n.velocity < 40 && ghost < 0.04 {
-            continue;
-        }
-        if last && fills < 0.08 && fill_complexity < 0.75 && drop.chance(0.75) {
-            continue;
-        }
-        if last && fill_complexity < 0.5 && !on_beat && drop.chance((0.5 - fill_complexity) * 1.2) {
             continue;
         }
         survivors.push(*n);
@@ -411,6 +404,44 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
         survivors = kept;
     }
 
+    let mut generated = vec![false; survivors.len()];
+    let mut kept = Vec::with_capacity(survivors.len());
+    let mut kept_generated = Vec::with_capacity(survivors.len());
+    for (n, generated_fill) in survivors.into_iter().zip(generated) {
+        let bar_i = (n.pos / bar) as usize;
+        if let Some(cut) = fills.cut.get(bar_i).copied().flatten() {
+            let t0 = bar_i as u32 * bar;
+            let kick_downbeat = groove_family(n.pitch) == Family::Kick && n.pos < t0 + 8;
+            if n.pos >= t0 + cut && !kick_downbeat {
+                continue;
+            }
+        }
+        kept.push(n);
+        kept_generated.push(generated_fill);
+    }
+    survivors = kept;
+    generated = kept_generated;
+    for n in &fills.notes {
+        if n.pos >= length {
+            continue;
+        }
+        let family = groove_family(n.pitch);
+        if !params.kick_snare.on() && matches!(family, Family::Kick | Family::Snare) {
+            continue;
+        }
+        if !params.cymbals.on() && matches!(family, Family::HiHat | Family::Cymbal) {
+            continue;
+        }
+        if !params.toms_level.on() && family == Family::Tom {
+            continue;
+        }
+        if !params.crashes_level.on() && matches!(n.pitch, 49 | 52 | 55 | 57) {
+            continue;
+        }
+        survivors.push(*n);
+        generated.push(true);
+    }
+
     let mut keep_level = vec![true; survivors.len()];
     for group in 0..5u8 {
         let idxs: Vec<usize> = survivors.iter().enumerate().filter(|(_, n)| group_of(n.pitch) == group).map(|(i, _)| i).collect();
@@ -426,6 +457,7 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
             continue;
         }
         let n = *n;
+        let generated_fill = generated[i];
         let family = groove_family(n.pitch);
         let crash = matches!(n.pitch, 49 | 52 | 55 | 57);
         let level = if crash {
@@ -498,16 +530,14 @@ pub fn shape(notes: &[Note], params: &lg_players::drummer::DrummerParams, signat
 
         let mut vel = n.velocity as f32;
         vel *= level.gain();
-        vel *= 0.25 + 0.75 * intensity;
-        if n.velocity < 40 {
-            vel *= (ghost / 0.22).clamp(0.0, 2.0);
-        }
-        if family == Family::HiHat {
-            vel *= 0.45 + 0.55 * hihat;
-        }
-        if n.pos >= last_bar {
-            vel *= 0.4 + 0.6 * fills;
-            vel *= 0.7 + 0.6 * fill_complexity;
+        if !generated_fill {
+            vel *= 0.25 + 0.75 * intensity;
+            if n.velocity < 40 {
+                vel *= (ghost / 0.22).clamp(0.0, 2.0);
+            }
+            if family == Family::HiHat {
+                vel *= 0.45 + 0.55 * hihat;
+            }
         }
         let mean = 80.0;
         vel = mean + (vel - mean) * dynamics + hr.normal() * vsd;
@@ -598,7 +628,7 @@ mod tests {
         use lg_players::kit::{family_of_note, Family, KitMap};
 
         let groove = find("rockballad/rockballad_01").expect("groove");
-        let high = DrummerParams::default();
+        let high = DrummerParams { fills: 0.0, ..DrummerParams::default() };
         let shaped = |p: &DrummerParams| shape(&groove.notes, p, groove.signature, groove.bars * 3840, KitMap::DrumKitDesigner);
         let count = |notes: &[Note], fam: Family| notes.iter().filter(|n| family_of_note(n.pitch) == fam).count();
         let mean = |notes: &[Note], fam: Family| {
@@ -657,6 +687,7 @@ mod tests {
 
         let high = DrummerParams {
             percussion: KitSection::AUTO,
+            fills: 0.0,
             ..DrummerParams::default()
         };
         let count = |notes: &[Note], pred: &dyn Fn(u8) -> bool| notes.iter().filter(|n| pred(n.pitch)).count();
@@ -726,7 +757,7 @@ mod tests {
 
     fn high_perc() -> lg_players::drummer::DrummerParams {
         use lg_players::drummer::{DrummerParams, KitSection};
-        DrummerParams { percussion: KitSection::AUTO, phrase_variation: 0.0, humanize: 0.0, ..DrummerParams::default() }
+        DrummerParams { percussion: KitSection::AUTO, phrase_variation: 0.0, humanize: 0.0, fills: 0.0, ..DrummerParams::default() }
     }
 
     #[test]
@@ -800,7 +831,7 @@ mod tests {
     fn catalog_kit_sliders_mute_and_thin() {
         use lg_players::drummer::{KitLevel, KitSection};
 
-        let base = lg_players::drummer::DrummerParams { percussion: KitSection::AUTO, complexity: 1.0, phrase_variation: 0.0, humanize: 0.0, ..lg_players::drummer::DrummerParams::default() };
+        let base = lg_players::drummer::DrummerParams { percussion: KitSection::AUTO, complexity: 1.0, phrase_variation: 0.0, humanize: 0.0, fills: 0.0, ..lg_players::drummer::DrummerParams::default() };
         let groups: [(&str, &dyn Fn(u8) -> bool, &dyn Fn(u8) -> bool); 5] = [
             ("kick", &|p| matches!(groove_family(p), Family::Kick | Family::Snare), &|p| matches!(groove_family(p), Family::Kick | Family::Snare)),
             ("cymbals", &|p| matches!(groove_family(p), Family::HiHat | Family::Cymbal), &|p| groove_family(p) == Family::HiHat || matches!(p, 51 | 53 | 59)),
@@ -853,18 +884,44 @@ mod tests {
     }
 
     #[test]
+    fn groove_fills_follow_the_generated_schedule() {
+        use lg_players::drummer::{phrase_fills, DrummerParams};
+        use lg_players::kit::{family_of_note, Family};
+
+        let groove = find("rockballad/rockballad_01").expect("groove");
+        let bar = lg_players::bar_ticks(groove.signature);
+        let length = groove.bars * bar;
+        let base = DrummerParams { phrase_variation: 0.0, humanize: 0.0, swing: 0.0, feel: 0.0, ..DrummerParams::default() };
+        let none = shape(&groove.notes, &DrummerParams { fills: 0.0, ..base.clone() }, groove.signature, length, KitMap::DrumKitDesigner);
+        let many = shape(&groove.notes, &DrummerParams { fills: 1.0, ..base.clone() }, groove.signature, length, KitMap::DrumKitDesigner);
+        assert!(notes_differ(&none, &many));
+
+        let plan = phrase_fills(&DrummerParams { fills: 1.0, ..base.clone() }, groove.signature, groove.bars);
+        assert!(plan.cut.iter().filter(|c| c.is_some()).count() >= 2, "fills every 2 bars");
+        assert!(plan.cut.last().copied().flatten().is_some(), "last bar fills");
+        let fill_bar = plan.cut.iter().position(|c| c.is_some()).expect("a fill bar") as u32;
+        let cut = plan.cut[fill_bar as usize].unwrap();
+        let t0 = fill_bar * bar;
+        assert!(many.iter().any(|n| n.pos >= t0 + cut && n.pos < t0 + bar && matches!(family_of_note(n.pitch), Family::Snare | Family::Tom)));
+        if fill_bar + 1 < groove.bars {
+            let crash_at = (fill_bar + 1) * bar;
+            assert!(many.iter().any(|n| n.pos.abs_diff(crash_at) < 40 && matches!(n.pitch, 49 | 57)));
+        }
+        assert!(none.iter().any(|n| n.pos >= length.saturating_sub(bar)), "fills off keeps the last bar");
+    }
+
+    #[test]
     fn catalog_knobs_and_details_sliders_change_every_groove() {
         use lg_players::drummer::{DrummerParams, KitSection, SwingType};
 
         for file in catalog() {
             let groove = find(file.id).unwrap_or_else(|| panic!("unreadable {}", file.id));
             let bar = lg_players::bar_ticks(groove.signature);
-            let length = groove.bars * bar;
-            let last_bar = length.saturating_sub(bar);
             let base = DrummerParams {
                 percussion: KitSection::AUTO,
                 swing_type: SwingType::Sixteenths,
                 phrase_variation: 0.0,
+                fills: 0.0,
                 ..DrummerParams::default()
             };
             let shaped = |p: &DrummerParams| shaped_groove(&groove, p);
@@ -889,15 +946,13 @@ mod tests {
             let loose = shaped(&DrummerParams { humanize: 1.0, ..base.clone() });
             assert!(notes_differ(&tight, &loose), "{} Humanize", groove.id);
 
-            if groove.notes.iter().any(|n| n.pos >= last_bar) {
-                let few = shaped(&DrummerParams { fills: 0.0, ..base.clone() });
-                let many = shaped(&DrummerParams { fills: 1.0, ..base.clone() });
-                assert!(notes_differ(&few, &many), "{} Fills", groove.id);
+            let few = shaped(&DrummerParams { fills: 0.0, ..base.clone() });
+            let many = shaped(&DrummerParams { fills: 1.0, ..base.clone() });
+            assert!(notes_differ(&few, &many), "{} Fills", groove.id);
 
-                let plain = shaped(&DrummerParams { fill_complexity: 0.0, ..base.clone() });
-                let rich = shaped(&DrummerParams { fill_complexity: 1.0, ..base.clone() });
-                assert!(notes_differ(&plain, &rich), "{} Fill Complexity", groove.id);
-            }
+            let plain = shaped(&DrummerParams { fills: 0.9, fill_complexity: 0.0, ..base.clone() });
+            let rich = shaped(&DrummerParams { fills: 0.9, fill_complexity: 1.0, ..base.clone() });
+            assert!(notes_differ(&plain, &rich), "{} Fill Complexity", groove.id);
 
             let straight = shaped(&DrummerParams { swing: 0.0, humanize: 0.0, ..base.clone() });
             let swung = straight.iter().any(|n| {

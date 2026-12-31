@@ -226,6 +226,18 @@ impl DrummerHost for Editor<'_> {
         }
         self.commit();
     }
+    fn edit_mix(&mut self, f: &mut dyn FnMut(&mut Session)) {
+        let before = self.local.write();
+        f(self.local);
+        self.local.mixer = self.local.mixer.clamped();
+        if self.undo_last() != before {
+            self.win.undo.push(before);
+            if self.win.undo.len() > 80 {
+                self.win.undo.remove(0);
+            }
+        }
+        self.commit();
+    }
     fn regenerate(&mut self) {
         let before = self.local.write();
         self.local.params = self.local.params.regenerated();

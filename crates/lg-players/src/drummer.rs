@@ -440,7 +440,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
         // what this bar is: ending, fill bar, or groove
         let ending = last && region.ending;
         let fills = params.fills.clamp(0.0, 1.0);
-        let phrase = if fills > 0.8 { 2 } else if fills + (1.0 - c) * 0.25 > 0.55 { 4 } else { 8 };
+        let phrase = fill_cycle(fills, c);
         let fill_bar = !ending
             && fills > 0.04
             && (next_new_section || (bar_in_section + 1) % phrase == 0 || (last && !region.ending) || (b + 2 == bars && region.ending));
@@ -463,12 +463,7 @@ pub fn generate(params: &DrummerParams, region: &RegionSpec, follow: Option<&[u3
         }
 
         // the fill's length in beats and where it starts
-        let fill_beats = if fill_bar {
-            let l = 1.0 + fills * 2.2 + c * 0.3 + (detail.f() - 0.5) * 0.8;
-            (l.round() as u32).clamp(1, beats.max(1))
-        } else {
-            0
-        };
+        let fill_beats = if fill_bar { fill_length_beats(fills, c, beats, &mut detail) } else { 0 };
         let fill_from = steps - (fill_beats * beat_t / STEP).min(steps);
 
         // follow: this bar's onsets on the grid
@@ -1060,6 +1055,94 @@ fn interp(pts: &[(f32, f32)], x: f32) -> f32 {
         }
     }
     pts[pts.len() - 1].1
+}
+
+/// How many bars between fills. Above 0.8 every 2 bars, else every 4 or 8.
+pub fn fill_cycle(fills: f32, complexity: f32) -> u32 {
+    let fills = fills.clamp(0.0, 1.0);
+    let c = complexity.clamp(0.0, 1.0);
+    if fills > 0.8 {
+        2
+    } else if fills + (1.0 - c) * 0.25 > 0.55 {
+        4
+    } else {
+        8
+    }
+}
+
+fn fill_length_beats(fills: f32, c: f32, beats: u32, r: &mut Rng) -> u32 {
+    let l = 1.0 + fills.clamp(0.0, 1.0) * 2.2 + c * 0.3 + (r.f() - 0.5) * 0.8;
+    (l.round() as u32).clamp(1, beats.max(1))
+}
+
+/// Fill bars for a loaded groove: where the MIDI stops, and the generated fill and crash notes.
+pub struct PhraseFills {
+    /// Tick within each bar where the fill starts, if that bar is a fill bar.
+    pub cut: Vec<Option<u32>>,
+    /// Generated fill notes and the crashes that follow them, on the Drum Kit Designer map.
+    pub notes: Vec<Note>,
+}
+
+/// The same fill schedule a generated phrase uses, for a groove of `bars` bars.
+pub fn phrase_fills(params: &DrummerParams, signature: (u8, u8), bars: u32) -> PhraseFills {
+    let bars = bars.max(1);
+    let mut cut = vec![None; bars as usize];
+    let fills = params.fills.clamp(0.0, 1.0);
+    if fills <= 0.04 {
+        return PhraseFills { cut, notes: Vec::new() };
+    }
+    let ch = params.character();
+    let percussion_only = ch.style.groove == Groove::Percussion;
+    let c = params.complexity.clamp(0.0, 1.0);
+    let intensity = params.intensity.clamp(0.0, 1.0) * 100.0;
+    let bar = crate::bar_ticks(signature).max(1);
+    let (beats, beat_t) = beats_of(signature);
+    let beat_t = beat_t.max(1);
+    let steps = (bar / STEP).max(1);
+    let phrase = fill_cycle(fills, c);
+    let mut detail = Rng::derive(params.seed, 21);
+    let mut hits = Vec::new();
+    let mut fill_before_next = false;
+    for b in 0..bars {
+        let last = b + 1 == bars;
+        let fill_bar = (b + 1) % phrase == 0 || last;
+        let crash_here = b > 0 && fill_before_next;
+        fill_before_next = fill_bar;
+        let t0 = b * bar;
+        if crash_here && params.cymbals.on() && params.crashes_level.on() {
+            let v = v::at(v::CRASH, intensity);
+            hits.push(Hit { tick: t0, piece: Piece::Crash, vel: v + 6.0, len: STEP });
+            if intensity > 30.0 && c < 0.4 {
+                hits.push(Hit { tick: t0, piece: Piece::Crash2, vel: v - 14.0, len: STEP });
+            }
+            if !percussion_only && params.kick_snare.on() {
+                hits.push(Hit { tick: t0, piece: Piece::Kick, vel: v::at(v::KICK, intensity) + 3.0, len: STEP });
+            }
+        }
+        if !fill_bar {
+            continue;
+        }
+        let fill_beats = fill_length_beats(fills, c, beats, &mut detail);
+        let fill_from = steps - (fill_beats * beat_t / STEP).min(steps);
+        cut[b as usize] = Some(fill_from * STEP);
+        if params.kick_snare.on() && !percussion_only {
+            let fc = (c + (params.fill_complexity.clamp(0.0, 1.0) - 0.5) * 1.2).clamp(0.0, 1.0);
+            fill(&mut hits, &mut detail, params, ch, t0, fill_from, steps, beat_t, intensity, fc);
+        }
+    }
+    let notes = hits
+        .into_iter()
+        .filter(|h| (params.toms_level.on() || h.piece.family() != crate::kit::Family::Tom) && (params.crashes_level.on() || !matches!(h.piece, Piece::Crash | Piece::Crash2)))
+        .map(|h| Note {
+            channel: 9,
+            pitch: KitMap::DrumKitDesigner.note(h.piece),
+            velocity: vel(h.vel),
+            pos: h.tick,
+            len: h.len,
+            muted: false,
+        })
+        .collect();
+    PhraseFills { cut, notes }
 }
 
 /// A fill from grid step `from` to the bar's end.
