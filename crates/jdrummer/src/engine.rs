@@ -14,7 +14,7 @@ use lg_synth::sampler::Sampler;
 use lg_synth::wav::Audio;
 use nice_plug::prelude::NoteEvent;
 use session_ui::dmd::{DmdDoc, PADS};
-use session_ui::mixer::{Mixer, CHANNEL_COUNT};
+use session_ui::mixer::Mixer;
 use session_ui::soundfonts;
 
 use crate::shared::Shared;
@@ -110,76 +110,6 @@ fn isolate_designer_pad(kit: &mut Kit, note: u8) {
 fn pan_gains(pan: f32) -> (f32, f32) {
     let p = pan.clamp(-1.0, 1.0);
     if p >= 0.0 { (1.0 - p, 1.0) } else { (1.0, 1.0 + p) }
-}
-
-/// Per-channel compressor memory: peak envelope, slow loudness, and smoothed makeup.
-#[derive(Clone, Copy)]
-struct CompState {
-    env: f32,
-    dry_loud: f32,
-    wet_loud: f32,
-    dry_peak: f32,
-    makeup: f32,
-}
-
-impl Default for CompState {
-    fn default() -> Self {
-        CompState { env: 0.0, dry_loud: 0.0, wet_loud: 0.0, dry_peak: 0.0, makeup: 1.0 }
-    }
-}
-
-/// One-knob stereo compressor. Amount 0 is a bypass. Threshold, ratio, attack, and release are fixed.
-/// Makeup slowly matches dry loudness, then caps so the hit does not get louder than it started.
-fn compress_stereo(state: &mut CompState, left: f32, right: f32, amount: f32, rate: f32) -> (f32, f32) {
-    let amount = amount.clamp(0.0, 1.0);
-    if amount <= 0.0 {
-        state.makeup = 1.0;
-        return (left, right);
-    }
-    let peak = left.abs().max(right.abs());
-    let attack = (-1.0 / (0.010 * rate)).exp();
-    let release = (-1.0 / (0.080 * rate)).exp();
-    let coeff = if peak > state.env { attack } else { release };
-    state.env = coeff * state.env + (1.0 - coeff) * peak;
-    let thresh = lg_dsp::db_to_gain(-8.0 - amount * 22.0);
-    let ratio = 1.0 + amount * 7.0;
-    let gain = if state.env > thresh && state.env > 1e-9 {
-        (state.env / thresh).powf(1.0 / ratio - 1.0)
-    } else {
-        1.0
-    };
-    let wet_l = left * gain;
-    let wet_r = right * gain;
-    let loud = (-1.0 / (0.250 * rate)).exp();
-    let dry_ms = 0.5 * (left * left + right * right);
-    let wet_ms = 0.5 * (wet_l * wet_l + wet_r * wet_r);
-    state.dry_loud = loud * state.dry_loud + (1.0 - loud) * dry_ms;
-    state.wet_loud = loud * state.wet_loud + (1.0 - loud) * wet_ms;
-
-    let peak_rel = (-1.0 / (0.080 * rate)).exp();
-    state.dry_peak = if peak > state.dry_peak { peak } else { peak_rel * state.dry_peak + (1.0 - peak_rel) * peak };
-
-    let mut target = if state.wet_loud > 1e-12 && state.dry_loud > 1e-12 {
-        (state.dry_loud / state.wet_loud).sqrt()
-    } else {
-        1.0
-    };
-    // Full compression can pull a drum hit down by more than 12 dB. The peak ceiling
-    // below is what prevents clipping; this cap only stops runaway makeup on silence.
-    target = target.clamp(1.0, lg_dsp::db_to_gain(24.0));
-
-    let smooth = (-1.0 / (0.080 * rate)).exp();
-    state.makeup = smooth * state.makeup + (1.0 - smooth) * target;
-    let mut out_l = wet_l * state.makeup;
-    let mut out_r = wet_r * state.makeup;
-    // Keep the restored hit from rising above the dry peak, including the preserved transient.
-    let out_peak = out_l.abs().max(out_r.abs());
-    if state.dry_peak > 1e-9 && out_peak > state.dry_peak {
-        let scale = state.dry_peak / out_peak;
-        out_l *= scale;
-        out_r *= scale;
-    }
-    (out_l, out_r)
 }
 
 /// Play each Designer pad note on `key` and write a one-shot WAV for it.
@@ -311,8 +241,6 @@ pub struct Engine {
     span_groups: Vec<(Vec<f32>, Vec<f32>)>,
     /// Last mixer copied from the session.
     mixer: Mixer,
-    /// Per-channel compressor state, so gain reduction and makeup carry across buffers.
-    comp: [CompState; CHANNEL_COUNT],
 }
 
 impl Engine {
@@ -342,7 +270,6 @@ impl Engine {
             groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
             span_groups: (0..lg_synth::multiout::OUTPUT_COUNT).map(|_| (Vec::new(), Vec::new())).collect(),
             mixer: Mixer::default(),
-            comp: [CompState::default(); CHANNEL_COUNT],
         }
     }
 
@@ -353,7 +280,6 @@ impl Engine {
     pub fn start(&mut self, rate: f32) {
         self.rate = rate;
         self.limit_gain = 1.0;
-        self.comp = [CompState::default(); CHANNEL_COUNT];
         self.kit_key.clear();
         self.sync_load = true;
         self.pull();
@@ -387,7 +313,6 @@ impl Engine {
         self.pending.clear();
         self.preview_tick = 0.0;
         self.limit_gain = 1.0;
-        self.comp = [CompState::default(); CHANNEL_COUNT];
         self.clip_pos = 0.0;
     }
 
@@ -641,18 +566,15 @@ impl Engine {
             }
         }
         let mixer = self.mixer;
-        let rate = self.rate.max(1.0);
         let mut proc_energy = 0.0f32;
         for (idx, ch) in mixer.channels.iter().enumerate() {
             let Some((gl, gr)) = self.groups.get_mut(idx) else { break };
             let m = n.min(gl.len()).min(gr.len());
             let (pan_l, pan_r) = pan_gains(ch.pan);
             let gain = if ch.mute { 0.0 } else { ch.volume };
-            let state = &mut self.comp[idx];
             for i in 0..m {
-                let (cl, cr) = compress_stereo(state, gl[i], gr[i], ch.compress, rate);
-                gl[i] = cl * gain * pan_l;
-                gr[i] = cr * gain * pan_r;
+                gl[i] *= gain * pan_l;
+                gr[i] *= gain * pan_r;
                 proc_energy += gl[i] * gl[i] + gr[i] * gr[i];
             }
         }
@@ -949,61 +871,6 @@ mod tests {
         let right = energy(&engine.groups()[0].1);
         assert!(left > 1e-4, "hard left kick {left}");
         assert!(right < 1e-8, "hard left still on the right {right}");
-    }
-
-    fn peak_pair(l: &[f32], r: &[f32]) -> f32 {
-        l.iter().chain(r).fold(0.0f32, |a, x| a.max(x.abs()))
-    }
-
-    fn rms_pair(l: &[f32], r: &[f32]) -> f32 {
-        let n = (l.len() + r.len()).max(1) as f32;
-        ((energy(l) + energy(r)) / n).sqrt()
-    }
-
-    fn render_kicks(engine: &mut Engine, hits: usize, gap: usize) -> (Vec<f32>, Vec<f32>) {
-        engine.reset();
-        engine.kit.reset();
-        let n = hits * gap;
-        let mut l = vec![0.0; n];
-        let mut r = vec![0.0; n];
-        for h in 0..hits {
-            engine.kit.note_on(36, 120);
-            let at = h * gap;
-            engine.render_multi(&mut l[at..at + gap], &mut r[at..at + gap], 0.0, false, false, 120.0);
-        }
-        (l, r)
-    }
-
-    #[test]
-    fn compression_controls_peaks_without_dropping_loudness() {
-        let (_shared, mut open) = mixer_engine("synth:0");
-        let _ = render_kicks(&mut open, 6, 8000);
-        let open_l = open.groups()[0].0.clone();
-        let open_r = open.groups()[0].1.clone();
-        let open_peak = peak_pair(&open_l, &open_r);
-        let open_rms = rms_pair(&open_l, &open_r);
-        let open_energy = energy(&open_l) + energy(&open_r);
-
-        let (shared, mut crushed) = mixer_engine("synth:0");
-        set_mixer(&shared, |m| m.channels[0].compress = 1.0);
-        let _ = render_kicks(&mut crushed, 6, 8000);
-        let comp_l = &crushed.groups()[0].0;
-        let comp_r = &crushed.groups()[0].1;
-        let comp_peak = peak_pair(comp_l, comp_r);
-        let comp_rms = rms_pair(comp_l, comp_r);
-        let comp_energy = energy(comp_l) + energy(comp_r);
-
-        assert!(open_peak > 0.05, "open kick peak {open_peak}");
-        assert!(open_rms > 1e-4, "open kick rms {open_rms}");
-        let open_crest = open_peak / open_rms;
-        let comp_crest = comp_peak / comp_rms.max(1e-9);
-        // The 10 ms attack keeps the kick click, so the peak stays near the dry hit.
-        // Makeup brings the body back, which is what restores loudness.
-        let energy_ratio = comp_energy / open_energy.max(1e-9);
-        assert!(energy_ratio > 0.7 && energy_ratio < 1.15, "compressed energy ratio {energy_ratio}");
-        assert!(comp_rms > open_rms * 0.85, "compressed rms {comp_rms} vs open {open_rms}");
-        assert!(comp_peak <= open_peak * 1.02, "compressed peak {comp_peak} vs open {open_peak}");
-        assert!(comp_crest < open_crest * 1.15, "crest {comp_crest} vs open {open_crest}");
     }
 
     #[test]

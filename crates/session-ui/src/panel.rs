@@ -39,8 +39,16 @@ pub trait DrummerHost {
     fn drag_phrase(&mut self);
     /// Pick an `.sf2` file, copy it into the user Soundfonts folder, and return its kit id.
     fn open_soundfont(&mut self) -> Option<String>;
+    /// Pick a `.mid` file, copy it into the user custom grooves folder, and return its groove id.
+    fn open_groove(&mut self) -> Option<String> {
+        None
+    }
     /// Hits in the last flash window: pitch, velocity, and 1 at the hit down to 0 when the flash ends.
     fn recent_hits(&mut self) -> Vec<(u8, u8, f32)>;
+    /// Brightness of each mixer channel from recent hits, 0 when idle and 1 at a full-velocity hit.
+    fn mixer_activity(&mut self) -> [f32; 16] {
+        [0.0; 16]
+    }
     /// Play a kit note from a pad. Velocity 0 is note-off.
     fn play_note(&mut self, pitch: u8, vel: u8);
     /// Current Groove Matcher tab state.
@@ -195,21 +203,31 @@ fn mixer_tab(ui: &mut egui::Ui, panel: Rect, host: &mut dyn DrummerHost) {
     let master_w = 58.0;
     let gap = 4.0;
     let strip_w = ((panel.width() - master_w - gap) / CHANNEL_COUNT as f32).max(48.0);
+    let activity = host.mixer_activity();
     for i in 0..CHANNEL_COUNT {
         let r = Rect::from_min_size(pos2(panel.min.x + i as f32 * strip_w, panel.min.y), vec2(strip_w - 2.0, panel.height()));
-        mixer_strip(ui, r, i, host);
+        mixer_strip(ui, r, i, activity[i], host);
     }
     let master = Rect::from_min_size(pos2(panel.max.x - master_w, panel.min.y), vec2(master_w, panel.height()));
-    mixer_master(ui, master, host);
+    let master_lit = activity.iter().copied().fold(0.0f32, f32::max);
+    mixer_master(ui, master, master_lit, host);
 }
 
-fn mixer_strip(ui: &mut egui::Ui, r: Rect, index: usize, host: &mut dyn DrummerHost) {
+fn mixer_led(ui: &mut egui::Ui, center: egui::Pos2, brightness: f32) {
+    let off = look::pick(0x2a2a2a, 0xc8c8cc);
+    let fill = look::mix(off, YELLOW, brightness.clamp(0.0, 1.0));
+    ui.painter().circle_filled(center, 4.0, fill);
+    ui.painter().circle_stroke(center, 4.0, Stroke::new(1.0, look::line()));
+}
+
+fn mixer_strip(ui: &mut egui::Ui, r: Rect, index: usize, brightness: f32, host: &mut dyn DrummerHost) {
     let ch = host.session().mixer.channels[index];
     ui.painter().rect_filled(r, 4.0, look::pick(0x1c1c1c, 0xffffff));
     ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
     ui.painter().text(pos2(r.center().x, r.min.y + 12.0), Align2::CENTER_CENTER, CHANNEL_SHORT[index], look::regular(11.0), look::text());
+    mixer_led(ui, pos2(r.center().x, r.min.y + 26.0), brightness);
 
-    let mute_r = Rect::from_center_size(pos2(r.center().x, r.min.y + 30.0), vec2(22.0, 16.0));
+    let mute_r = Rect::from_center_size(pos2(r.center().x, r.min.y + 44.0), vec2(22.0, 16.0));
     let mute_resp = ui.interact(mute_r, ui.id().with(("mix-mute", index)), Sense::click());
     ui.painter().rect_filled(mute_r, 3.0, if ch.mute { YELLOW } else { look::group_bg() });
     ui.painter().text(mute_r.center(), Align2::CENTER_CENTER, "M", look::regular(11.0), if ch.mute { Color32::BLACK } else { look::text() });
@@ -217,29 +235,25 @@ fn mixer_strip(ui: &mut egui::Ui, r: Rect, index: usize, host: &mut dyn DrummerH
         host.edit_mix(&mut |s| s.mixer.channels[index].mute = !s.mixer.channels[index].mute);
     }
 
-    let pan_r = Rect::from_min_size(pos2(r.min.x + 4.0, r.min.y + 44.0), vec2(r.width() - 8.0, 28.0));
+    let pan_r = Rect::from_min_size(pos2(r.min.x + 4.0, r.min.y + 58.0), vec2(r.width() - 8.0, 28.0));
     if let Some(pan) = mixer_pan(ui, pan_r, index, ch.pan) {
         host.edit_mix(&mut |s| s.mixer.channels[index].pan = pan);
     }
 
-    let comp_r = Rect::from_min_size(pos2(r.min.x + 2.0, r.min.y + 74.0), vec2(r.width() - 4.0, 52.0));
-    if let Some(comp) = mixer_knob(ui, comp_r, ("mix-comp", index), "Comp", ch.compress) {
-        host.edit_mix(&mut |s| s.mixer.channels[index].compress = comp);
-    }
-
-    let fader = Rect::from_min_max(pos2(r.min.x + 8.0, r.min.y + 132.0), pos2(r.max.x - 8.0, r.max.y - 18.0));
+    let fader = Rect::from_min_max(pos2(r.min.x + 8.0, r.min.y + 94.0), pos2(r.max.x - 8.0, r.max.y - 18.0));
     if let Some(volume) = mixer_fader(ui, fader, ("mix-vol", index), ch.volume) {
         host.edit_mix(&mut |s| s.mixer.channels[index].volume = volume);
     }
     ui.painter().text(pos2(r.center().x, r.max.y - 8.0), Align2::CENTER_CENTER, gain_label(ch.volume), look::regular(10.0), look::text_dim());
 }
 
-fn mixer_master(ui: &mut egui::Ui, r: Rect, host: &mut dyn DrummerHost) {
+fn mixer_master(ui: &mut egui::Ui, r: Rect, brightness: f32, host: &mut dyn DrummerHost) {
     let master = host.session().mixer.master;
     ui.painter().rect_filled(r, 4.0, look::pick(0x242424, 0xf4f4f6));
     ui.painter().rect_stroke(r, 4.0, Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
     ui.painter().text(pos2(r.center().x, r.min.y + 12.0), Align2::CENTER_CENTER, "Master", look::semibold(11.0), look::text());
-    let fader = Rect::from_min_max(pos2(r.min.x + 10.0, r.min.y + 28.0), pos2(r.max.x - 10.0, r.max.y - 18.0));
+    mixer_led(ui, pos2(r.center().x, r.min.y + 26.0), brightness);
+    let fader = Rect::from_min_max(pos2(r.min.x + 10.0, r.min.y + 42.0), pos2(r.max.x - 10.0, r.max.y - 18.0));
     if let Some(volume) = mixer_fader(ui, fader, "mix-master", master) {
         host.edit_mix(&mut |s| s.mixer.master = volume);
     }
@@ -260,34 +274,6 @@ fn mixer_pan(ui: &mut egui::Ui, r: Rect, index: usize, pan: f32) -> Option<f32> 
         let x = resp.interact_pointer_pos().unwrap().x;
         let next = (((x - track.min.x) / track.width()).clamp(0.0, 1.0) * 2.0 - 1.0).clamp(-1.0, 1.0);
         if (next - pan).abs() > 1e-4 {
-            return Some(next);
-        }
-    }
-    None
-}
-
-fn mixer_knob(ui: &mut egui::Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, name: &str, value: f32) -> Option<f32> {
-    let resp = ui.interact(r, ui.id().with(id), Sense::click_and_drag());
-    let c = pos2(r.center().x, r.min.y + 20.0);
-    let start = std::f32::consts::PI * (0.5 + 1.0 / 6.0);
-    let sweep = std::f32::consts::PI * 5.0 / 3.0;
-    let frac = value.clamp(0.0, 1.0);
-    let ring_r = 14.0;
-    let p = ui.painter();
-    knob_arc(p, c, ring_r, start, start + sweep, 3.0, Color32::from_gray(0x2a));
-    if frac > 0.01 {
-        knob_arc(p, c, ring_r, start, start + sweep * frac, 3.0, YELLOW);
-    }
-    p.circle_filled(c, 11.0, Color32::from_gray(if resp.hovered() || resp.dragged() { 0x44 } else { 0x3a }));
-    let ang = start + sweep * frac;
-    p.line_segment([pos2(c.x + ang.cos() * 5.0, c.y + ang.sin() * 5.0), pos2(c.x + ang.cos() * 10.0, c.y + ang.sin() * 10.0)], Stroke::new(2.0, YELLOW));
-    p.text(pos2(r.center().x, r.max.y - 6.0), Align2::CENTER_CENTER, name, look::regular(10.0), look::text());
-    if resp.double_clicked() {
-        return Some(0.0);
-    }
-    if resp.dragged() {
-        let next = (value - resp.drag_delta().y * 0.008).clamp(0.0, 1.0);
-        if (next - value).abs() > 1e-4 {
             return Some(next);
         }
     }
@@ -1114,7 +1100,14 @@ fn character_browser(ui: &mut egui::Ui, body: Rect, host: &mut dyn DrummerHost, 
     let drummer_list = Rect::from_min_max(pos2(left.min.x, drummer_search.max.y + 8.0), left.max);
     let kit_open = Rect::from_min_size(pos2(mid.min.x, kit_search.max.y + 6.0), vec2(mid.width(), 22.0));
     let kit_list = Rect::from_min_max(pos2(mid.min.x, kit_open.max.y + 8.0), mid.max);
-    let groove_list = Rect::from_min_max(pos2(right.min.x, groove_search.max.y + 8.0), right.max);
+    let groove_open = Rect::from_min_size(pos2(right.min.x, groove_search.max.y + 6.0), vec2(right.width(), 22.0));
+    let groove_list = Rect::from_min_max(pos2(right.min.x, groove_open.max.y + 8.0), right.max);
+    let groove_label = egui::RichText::new("Open Groove").font(look::regular(13.0)).color(look::text());
+    if ui.put(groove_open, egui::Button::new(groove_label).fill(Color32::TRANSPARENT)).clicked() {
+        if let Some(id) = host.open_groove() {
+            host.edit(&mut |s| s.choose_groove(&id));
+        }
+    }
     let open_label = egui::RichText::new("Open SoundFont").font(look::regular(13.0)).color(look::text());
     if ui.put(kit_open, egui::Button::new(open_label).fill(Color32::TRANSPARENT)).clicked() {
         if let Some(id) = host.open_soundfont() {
@@ -1187,19 +1180,19 @@ fn character_browser(ui: &mut egui::Ui, body: Rect, host: &mut dyn DrummerHost, 
     let mut groove_pick = None;
     ui.scope_builder(egui::UiBuilder::new().max_rect(groove_list), |ui| {
         egui::ScrollArea::vertical().id_salt("groove-list").auto_shrink([false, false]).show(ui, |ui| {
-            let mut last = "";
+            let mut last = String::new();
             let q = groove_query.as_str();
             let mut any = false;
-            for groove in grooves::catalog() {
-                if !grooves::matches(groove, q) {
+            for groove in grooves::library() {
+                if !grooves::matches_entry(&groove.genre, &groove.name, &groove.id, q) {
                     continue;
                 }
                 any = true;
                 if q.trim().is_empty() && groove.genre != last {
-                    ui.label(egui::RichText::new(groove.genre).font(look::semibold(12.0)).color(look::text_dim()));
-                    last = groove.genre;
+                    ui.label(egui::RichText::new(&groove.genre).font(look::semibold(12.0)).color(look::text_dim()));
+                    last = groove.genre.clone();
                 }
-                let current = host.session().groove.as_deref() == Some(groove.id);
+                let current = host.session().groove.as_deref() == Some(groove.id.as_str());
                 let text = egui::RichText::new(groove.name.replace('_', " ")).font(look::regular(13.0)).color(if current { YELLOW } else { look::text() });
                 if ui.add(egui::Button::new(text).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 22.0))).clicked() {
                     groove_pick = Some(groove.id);
@@ -1211,7 +1204,7 @@ fn character_browser(ui: &mut egui::Ui, body: Rect, host: &mut dyn DrummerHost, 
         });
     });
     if let Some(id) = groove_pick {
-        host.edit(&mut |s| s.choose_groove(id));
+        host.edit(&mut |s| s.choose_groove(&id));
     }
     let _ = Genre::Rock;
 }
@@ -1604,7 +1597,7 @@ mod designer_slider_tests {
         let panel = panel_rect();
         let strip_w = ((panel.width() - 58.0 - 4.0) / CHANNEL_COUNT as f32).max(48.0);
         let kick = Rect::from_min_size(panel.min, vec2(strip_w - 2.0, panel.height()));
-        click(&ctx, &mut host, pos2(kick.center().x, kick.min.y + 30.0));
+        click(&ctx, &mut host, pos2(kick.center().x, kick.min.y + 44.0));
         assert!(host.session.mixer.channels[0].mute, "Kick mute");
         assert!(!host.session.mixer.channels[1].mute, "Snare stays open");
     }

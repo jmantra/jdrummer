@@ -32,18 +32,17 @@ pub fn max_gain() -> f32 {
     10f32.powf(6.0 / 20.0)
 }
 
-/// One mixer strip. Volume is a linear gain, pan is -1 to 1, compression is 0 to 1.
+/// One mixer strip. Volume is a linear gain, pan is -1 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MixerChannel {
     pub volume: f32,
     pub pan: f32,
-    pub compress: f32,
     pub mute: bool,
 }
 
 impl Default for MixerChannel {
     fn default() -> Self {
-        MixerChannel { volume: 1.0, pan: 0.0, compress: 0.0, mute: false }
+        MixerChannel { volume: 1.0, pan: 0.0, mute: false }
     }
 }
 
@@ -52,7 +51,6 @@ impl MixerChannel {
         MixerChannel {
             volume: self.volume.clamp(0.0, max_gain()),
             pan: self.pan.clamp(-1.0, 1.0),
-            compress: self.compress.clamp(0.0, 1.0),
             mute: self.mute,
         }
     }
@@ -80,13 +78,13 @@ impl Mixer {
         self
     }
 
-    /// One saved line per channel: `mixer0 volume pan compress mute`.
+    /// One saved line per channel: `mixer0 volume pan mute`.
     pub fn write_lines(&self, line: &mut dyn FnMut(&str, &str)) {
         line("mixer_master", &self.master.to_string());
         for (i, ch) in self.channels.iter().enumerate() {
             line(
                 &format!("mixer{i}"),
-                &format!("{} {} {} {}", ch.volume, ch.pan, ch.compress, ch.mute as u8),
+                &format!("{} {} {}", ch.volume, ch.pan, ch.mute as u8),
             );
         }
     }
@@ -106,9 +104,15 @@ impl Mixer {
         let mut nums = value.split_whitespace();
         let volume = nums.next().and_then(|x| x.parse().ok()).unwrap_or(self.channels[i].volume);
         let pan = nums.next().and_then(|x| x.parse().ok()).unwrap_or(self.channels[i].pan);
-        let compress = nums.next().and_then(|x| x.parse().ok()).unwrap_or(self.channels[i].compress);
-        let mute = nums.next().map(|x| x == "1" || x == "true").unwrap_or(self.channels[i].mute);
-        self.channels[i] = MixerChannel { volume, pan, compress, mute }.clamped();
+        let third = nums.next();
+        let fourth = nums.next();
+        // Older sessions stored `volume pan compress mute`. Ignore the unused compression value.
+        let mute = if let Some(mute) = fourth {
+            mute == "1" || mute == "true"
+        } else {
+            third.map(|x| x == "1" || x == "true").unwrap_or(self.channels[i].mute)
+        };
+        self.channels[i] = MixerChannel { volume, pan, mute }.clamped();
         true
     }
 }

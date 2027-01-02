@@ -202,8 +202,8 @@ pub fn detect_onsets(samples: &[f32], sample_rate: f32) -> Vec<f64> {
 
 fn rank_grooves(onset_beats: &[f64], max_results: usize) -> Vec<GrooveMatch> {
     let mut matches = Vec::new();
-    for file in grooves::catalog() {
-        let Some(groove) = grooves::find(file.id) else { continue };
+    for file in grooves::library() {
+        let Some(groove) = grooves::find(&file.id) else { continue };
         let score = pattern_similarity(onset_beats, &groove.notes, groove.signature);
         matches.push(GrooveMatch {
             id: groove.id,

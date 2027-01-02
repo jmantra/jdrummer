@@ -26,10 +26,13 @@ pub struct Jdrummer {
 pub(crate) fn remember_soundfonts() {
     if let Some(path) = plugin_module_path() {
         session_ui::soundfonts::consider_near(&path);
+        session_ui::grooves::consider_near(&path);
     }
     if let Ok(exe) = std::env::current_exe() {
         session_ui::soundfonts::consider_near(&exe);
+        session_ui::grooves::consider_near(&exe);
     }
+    let _ = session_ui::grooves::ensure_user_dir();
 }
 
 /// Path of this plug-in library, not the host executable.
@@ -79,6 +82,7 @@ impl Default for Jdrummer {
     fn default() -> Self {
         remember_soundfonts();
         let _ = session_ui::soundfonts::kits();
+        let _ = session_ui::grooves::library();
         let shared = Arc::new(Shared::new());
         Jdrummer { engine: Engine::new(shared.clone()), shared, rate: 48000.0 }
     }

@@ -21,6 +21,19 @@ use crate::midi;
 use crate::pads;
 use crate::shared::{ClipPlay, Shared};
 
+/// Fold recent hits into one brightness per mixer group.
+fn mixer_activity_from_hits(hits: &[(u8, u8, f32)]) -> [f32; 16] {
+    let mut activity = [0.0f32; 16];
+    for &(pitch, vel, fade) in hits {
+        let group = lg_synth::multiout::output_group_for_note(pitch);
+        if let Some(slot) = activity.get_mut(group) {
+            let brightness = (vel as f32 / 127.0) * fade;
+            *slot = slot.max(brightness);
+        }
+    }
+    activity
+}
+
 /// Groove Matcher state kept by the editor, not saved with the session.
 struct MatcherUi {
     clip: Option<LoadedClip>,
@@ -198,6 +211,9 @@ impl DrummerHost for Window {
     fn open_soundfont(&mut self) -> Option<String> {
         None
     }
+    fn open_groove(&mut self) -> Option<String> {
+        None
+    }
     fn recent_hits(&mut self) -> Vec<(u8, u8, f32)> {
         Vec::new()
     }
@@ -271,8 +287,15 @@ impl DrummerHost for Editor<'_> {
         let path = rfd::FileDialog::new().add_filter("SoundFont", &["sf2"]).pick_file()?;
         session_ui::soundfonts::install(&path)
     }
+    fn open_groove(&mut self) -> Option<String> {
+        let path = rfd::FileDialog::new().add_filter("MIDI", &["mid"]).pick_file()?;
+        session_ui::grooves::install(&path)
+    }
     fn recent_hits(&mut self) -> Vec<(u8, u8, f32)> {
         self.win.shared.recent_hits()
+    }
+    fn mixer_activity(&mut self) -> [f32; 16] {
+        mixer_activity_from_hits(&self.win.shared.recent_hits())
     }
     fn play_note(&mut self, pitch: u8, vel: u8) {
         self.win.shared.play_note(pitch, vel);
@@ -562,5 +585,18 @@ impl NiceEguiApp for Window {
     fn editor_closed(&mut self) {
         self.stop_matcher_play();
         self.gui = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mixer_activity_from_hits;
+
+    #[test]
+    fn kick_and_snare_hits_light_their_mixer_channels() {
+        let activity = mixer_activity_from_hits(&[(36, 127, 1.0), (38, 127, 1.0)]);
+        assert!((activity[0] - 1.0).abs() < 1e-5, "kick channel {}", activity[0]);
+        assert!((activity[1] - 1.0).abs() < 1e-5, "snare channel {}", activity[1]);
+        assert!(activity[2] < 1e-5, "closed hat stayed dark {}", activity[2]);
     }
 }

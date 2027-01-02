@@ -134,7 +134,7 @@ pub struct Session {
     pub bpm: f32,
     /// Drum Machine Designer pads and kit knobs.
     pub dmd: DmdDoc,
-    /// Channel volume, pan, compression, and master.
+    /// Channel volume, pan, mute, and master.
     pub mixer: Mixer,
 }
 
@@ -288,7 +288,7 @@ impl Session {
     /// The groove name shown in the title, if a groove is loaded.
     pub fn groove_label(&self) -> Option<String> {
         let id = self.groove.as_deref()?;
-        grooves::catalog().iter().find(|g| g.id == id).map(|g| g.name.replace('_', " "))
+        grooves::library().into_iter().find(|g| g.id == id).map(|g| g.name.replace('_', " "))
     }
 
     /// The kit name shown in the title: the override, or the character's own kit.
@@ -746,14 +746,12 @@ mod tests {
         let mut s = Session::default();
         s.mixer.channels[0].volume = 0.4;
         s.mixer.channels[0].pan = -0.5;
-        s.mixer.channels[0].compress = 0.7;
         s.mixer.channels[0].mute = true;
         s.mixer.channels[1].volume = 1.2;
         s.mixer.master = 0.8;
         let loaded = Session::read(&s.write()).unwrap();
         assert!((loaded.mixer.channels[0].volume - 0.4).abs() < 1e-5);
         assert!((loaded.mixer.channels[0].pan + 0.5).abs() < 1e-5);
-        assert!((loaded.mixer.channels[0].compress - 0.7).abs() < 1e-5);
         assert!(loaded.mixer.channels[0].mute);
         assert!((loaded.mixer.channels[1].volume - 1.2).abs() < 1e-5);
         assert!((loaded.mixer.master - 0.8).abs() < 1e-5);
@@ -762,6 +760,12 @@ mod tests {
         let text: String = s.write().lines().filter(|l| !l.starts_with("mixer")).collect::<Vec<_>>().join("\n");
         let old = Session::read(&text).unwrap();
         assert_eq!(old.mixer, Mixer::default());
+
+        let legacy = format!("{text}\nmixer_master 1\nmixer0 0.5 -0.25 0.7 1\n");
+        let from_comp = Session::read(&legacy).unwrap();
+        assert!((from_comp.mixer.channels[0].volume - 0.5).abs() < 1e-5);
+        assert!((from_comp.mixer.channels[0].pan + 0.25).abs() < 1e-5);
+        assert!(from_comp.mixer.channels[0].mute);
     }
 
     #[test]
@@ -821,6 +825,34 @@ mod tests {
         s.rebuild();
         assert!(s.notes.iter().any(|n| n.pitch == 70), "MIDI 110 maps to shaker");
         assert!(s.notes.iter().all(|n| n.pitch != 110), "unplayable 110 is remapped");
+    }
+
+    #[test]
+    fn custom_groove_survives_save_and_follows_controls() {
+        let _guard = grooves::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("jdrummer-session-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let src = grooves::catalog().iter().find(|g| g.id == "rockballad/rockballad_01").unwrap();
+        std::fs::write(tmp.join("savedbeat.mid"), src.bytes).unwrap();
+        grooves::set_test_dirs(Some(vec![tmp.clone()]), Some(tmp.clone()));
+
+        let mut s = Session::default();
+        s.choose_groove("custom/savedbeat");
+        assert_eq!(s.groove.as_deref(), Some("custom/savedbeat"));
+        assert_eq!(s.groove_label().as_deref(), Some("savedbeat"));
+        let notes = s.notes.clone();
+        s.params.complexity = 0.05;
+        s.params.intensity = 0.2;
+        s.rebuild();
+        assert_ne!(s.notes, notes);
+
+        let loaded = Session::read(&s.write()).unwrap();
+        assert_eq!(loaded.groove.as_deref(), Some("custom/savedbeat"));
+        assert_eq!(loaded.notes, s.notes);
+
+        grooves::set_test_dirs(None, None);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     fn loaded_style_clears_rendered_samples() {

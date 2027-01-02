@@ -1,5 +1,10 @@
 //! The Grooves library: MIDI files grouped by genre, converted to the plug-in's 960-tick notes.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
 use lg_players::kit::{family_of_note, Family, KitMap, Piece};
 use lg_players::Note;
 
@@ -13,6 +18,14 @@ pub struct GrooveFile {
 
 include!(concat!(env!("OUT_DIR"), "/groove_catalog.rs"));
 
+/// One groove in the browser: a built-in file, or a user MIDI in `custom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrooveEntry {
+    pub id: String,
+    pub genre: String,
+    pub name: String,
+}
+
 /// A groove decoded into plug-in ticks.
 #[derive(Clone, Debug)]
 pub struct Groove {
@@ -24,25 +37,61 @@ pub struct Groove {
     pub notes: Vec<Note>,
 }
 
+static EXTRA: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static CACHE: Mutex<Option<(Vec<(PathBuf, Option<SystemTime>, u64)>, HashMap<String, PathBuf>, Vec<GrooveEntry>)>> = Mutex::new(None);
+
+#[cfg(test)]
+static TEST_ROOTS: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_USER: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(test)]
+pub static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn catalog() -> &'static [GrooveFile] {
     GROOVE_FILES
 }
 
+/// Built-in grooves, then every readable MIDI in the `custom` folders.
+pub fn library() -> Vec<GrooveEntry> {
+    #[cfg(not(test))]
+    let _ = ensure_user_dir();
+    let mut out: Vec<GrooveEntry> = GROOVE_FILES
+        .iter()
+        .map(|g| GrooveEntry { id: g.id.to_string(), genre: g.genre.to_string(), name: g.name.to_string() })
+        .collect();
+    out.extend(custom_scan().1);
+    out.sort_by(|a, b| a.genre.cmp(&b.genre).then(a.name.cmp(&b.name)));
+    out
+}
+
 pub fn find(id: &str) -> Option<Groove> {
-    let file = GROOVE_FILES.iter().find(|g| g.id == id)?;
-    decode(file)
+    if let Some(file) = GROOVE_FILES.iter().find(|g| g.id == id) {
+        return decode(file);
+    }
+    let name = id.strip_prefix("custom/")?;
+    let path = custom_scan().0.get(name)?.clone();
+    let bytes = std::fs::read(path).ok()?;
+    decode_bytes(id, "custom", name, &bytes)
 }
 
 pub fn matches(file: &GrooveFile, query: &str) -> bool {
+    matches_entry(file.genre, file.name, file.id, query)
+}
+
+pub fn matches_entry(genre: &str, name: &str, id: &str, query: &str) -> bool {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
         return true;
     }
-    file.genre.to_ascii_lowercase().contains(&q) || file.name.to_ascii_lowercase().contains(&q) || file.id.to_ascii_lowercase().contains(&q)
+    genre.to_ascii_lowercase().contains(&q) || name.to_ascii_lowercase().contains(&q) || id.to_ascii_lowercase().contains(&q)
 }
 
 fn decode(file: &GrooveFile) -> Option<Groove> {
-    let parsed = parse_midi(file.bytes)?;
+    decode_bytes(file.id, file.genre, file.name, file.bytes)
+}
+
+fn decode_bytes(id: &str, genre: &str, name: &str, bytes: &[u8]) -> Option<Groove> {
+    let parsed = parse_midi(bytes)?;
     let scale_num = 960u32;
     let scale_den = parsed.ppq.max(1) as u32;
     let mut notes = Vec::new();
@@ -56,13 +105,200 @@ fn decode(file: &GrooveFile) -> Option<Groove> {
     let end = notes.iter().map(|n| n.pos + n.len).max().unwrap_or(bar);
     let bars = end.div_ceil(bar).max(1);
     Some(Groove {
-        id: file.id.to_string(),
-        genre: file.genre.to_string(),
-        name: file.name.to_string(),
+        id: id.to_string(),
+        genre: genre.to_string(),
+        name: name.to_string(),
         signature: parsed.signature,
         bars,
         notes,
     })
+}
+
+fn invalidate_cache() {
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn push_near(dirs: &mut Vec<PathBuf>, dir: &Path) {
+    dirs.push(dir.join("Grooves/custom"));
+    dirs.push(dir.join("Contents/Resources/Grooves/custom"));
+    dirs.push(dir.join("Resources/Grooves/custom"));
+}
+
+/// Remember a plug-in or app path so `Grooves/custom` beside it, or inside a bundle, can be found.
+pub fn consider_near(path: &Path) {
+    let mut dir = if path.is_dir() { Some(path.to_path_buf()) } else { path.parent().map(Path::to_path_buf) };
+    let mut extras = EXTRA.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..6 {
+        let Some(d) = dir else { break };
+        push_near(&mut extras, &d);
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    extras.sort();
+    extras.dedup();
+    drop(extras);
+    invalidate_cache();
+}
+
+fn data_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        if let Some(d) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(d));
+        }
+        return std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .map(|h| PathBuf::from(h).join("AppData/Local"));
+    }
+    if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
+    Some(if cfg!(target_os = "macos") {
+        PathBuf::from(home).join("Library/Application Support")
+    } else {
+        PathBuf::from(home).join(".local/share")
+    })
+}
+
+/// The folder custom grooves are copied into.
+pub fn user_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_USER.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Some(dir);
+    }
+    Some(data_home()?.join("jdrummer/Grooves/custom"))
+}
+
+/// Create the user custom-groove folder if it is missing.
+pub fn ensure_user_dir() -> Option<PathBuf> {
+    let dir = user_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+fn candidate_dirs() -> Vec<PathBuf> {
+    #[cfg(test)]
+    if let Some(dirs) = TEST_ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return dirs;
+    }
+    let mut dirs = Vec::new();
+    dirs.extend(EXTRA.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        let mut d = Some(exe);
+        for _ in 0..6 {
+            let Some(cur) = d else { break };
+            push_near(&mut dirs, &cur);
+            d = cur.parent().map(Path::to_path_buf);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.join("Grooves/custom"));
+        if let Some(parent) = cwd.parent() {
+            dirs.push(parent.join("Grooves/custom"));
+        }
+    }
+    dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Grooves/custom"));
+    if let Some(d) = user_dir() {
+        dirs.push(d);
+    }
+    dirs
+}
+
+fn folder_stamp(dirs: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+    let mut stamp = Vec::new();
+    for dir in dirs {
+        let meta = std::fs::metadata(dir).ok();
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        let mut count = 0u64;
+        stamp.push((dir.clone(), modified, 0));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for path in files {
+                if midi_stem(&path).is_none() {
+                    continue;
+                }
+                count += 1;
+                let modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                stamp.push((path, modified, 0));
+            }
+        }
+        if let Some(last) = stamp.iter_mut().rev().find(|(p, _, _)| p == dir) {
+            last.2 = count;
+        }
+    }
+    stamp
+}
+
+fn midi_stem(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case("mid") {
+        return None;
+    }
+    path.file_stem()?.to_str().map(str::to_string)
+}
+
+fn custom_scan() -> (HashMap<String, PathBuf>, Vec<GrooveEntry>) {
+    let mut dirs = Vec::new();
+    for dir in candidate_dirs() {
+        if dir.is_dir() && !dirs.iter().any(|d| d == &dir) {
+            dirs.push(dir);
+        }
+    }
+    // User files win when the same name is also in a nearby folder.
+    if let Some(user) = user_dir() {
+        if let Some(i) = dirs.iter().position(|d| d == &user) {
+            let user = dirs.remove(i);
+            dirs.push(user);
+        }
+    }
+    let stamp = folder_stamp(&dirs);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((old, files, entries)) = cache.as_ref() {
+        if old == &stamp {
+            return (files.clone(), entries.clone());
+        }
+    }
+    let mut files = HashMap::new();
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = midi_stem(&path) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if decode_bytes(&format!("custom/{name}"), "custom", &name, &bytes).is_none() {
+                continue;
+            }
+            files.insert(name, path);
+        }
+    }
+    let mut list: Vec<GrooveEntry> = files
+        .keys()
+        .map(|name| GrooveEntry { id: format!("custom/{name}"), genre: "custom".into(), name: name.clone() })
+        .collect();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    *cache = Some((stamp, files.clone(), list.clone()));
+    (files, list)
+}
+
+/// Copy a `.mid` into the user custom folder and return its groove id.
+pub fn install(src: &Path) -> Option<String> {
+    let name = midi_stem(src)?;
+    let bytes = std::fs::read(src).ok()?;
+    decode_bytes(&format!("custom/{name}"), "custom", &name, &bytes)?;
+    let dir = ensure_user_dir()?;
+    let dest = dir.join(format!("{name}.mid"));
+    if src != dest {
+        std::fs::copy(src, &dest).ok()?;
+    }
+    invalidate_cache();
+    find(&format!("custom/{name}")).map(|g| g.id)
+}
+
+#[cfg(test)]
+pub fn set_test_dirs(roots: Option<Vec<PathBuf>>, user: Option<PathBuf>) {
+    *TEST_ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = roots;
+    *TEST_USER.lock().unwrap_or_else(|e| e.into_inner()) = user;
+    invalidate_cache();
 }
 
 /// Repeat or trim `notes` so the phrase lasts `bars` bars of `signature`.
@@ -980,5 +1216,63 @@ mod tests {
             let varied = shaped(&DrummerParams { phrase_variation: 1.0, humanize: 0.0, ..base.clone() });
             assert!(notes_differ(&steady, &varied), "{} Phrase Variation", groove.id);
         }
+    }
+
+    fn with_custom_dir(f: impl FnOnce(&std::path::Path, &std::path::Path)) {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("jdrummer-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let user = tmp.join("user");
+        let other = tmp.join("drop");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        set_test_dirs(Some(vec![user.clone()]), Some(user.clone()));
+        f(&user, &other);
+        set_test_dirs(None, None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn custom_folder_midi_appears_and_loads() {
+        with_custom_dir(|user, _| {
+            let src = catalog().iter().find(|g| g.id == "rockballad/rockballad_01").unwrap();
+            std::fs::write(user.join("mybeat.mid"), src.bytes).unwrap();
+            invalidate_cache();
+            assert!(library().iter().any(|g| g.id == "custom/mybeat" && g.genre == "custom"));
+            let groove = find("custom/mybeat").expect("custom groove");
+            assert_eq!(groove.genre, "custom");
+            assert!(!groove.notes.is_empty());
+        });
+    }
+
+    #[test]
+    fn install_copies_a_midi_into_the_custom_folder() {
+        with_custom_dir(|user, drop| {
+            let src = catalog().iter().find(|g| g.id == "rockballad/rockballad_01").unwrap();
+            let path = drop.join("picked.mid");
+            std::fs::write(&path, src.bytes).unwrap();
+            let id = install(&path).expect("installed");
+            assert_eq!(id, "custom/picked");
+            assert!(user.join("picked.mid").is_file());
+            assert!(find(&id).is_some());
+        });
+    }
+
+    #[test]
+    fn custom_groove_follows_complexity_and_intensity() {
+        use lg_players::drummer::DrummerParams;
+
+        with_custom_dir(|user, _| {
+            let src = catalog().iter().find(|g| g.id == "rockballad/rockballad_01").unwrap();
+            std::fs::write(user.join("shaped.mid"), src.bytes).unwrap();
+            invalidate_cache();
+            let groove = find("custom/shaped").unwrap();
+            let simple = shaped_groove(&groove, &DrummerParams { complexity: 0.05, ..DrummerParams::default() });
+            let busy = shaped_groove(&groove, &DrummerParams { complexity: 0.95, ..DrummerParams::default() });
+            assert!(notes_differ(&simple, &busy), "custom Complexity");
+            let soft = shaped_groove(&groove, &DrummerParams { intensity: 0.15, ..DrummerParams::default() });
+            let loud = shaped_groove(&groove, &DrummerParams { intensity: 0.95, ..DrummerParams::default() });
+            assert!(notes_differ(&soft, &loud), "custom Intensity");
+        });
     }
 }
